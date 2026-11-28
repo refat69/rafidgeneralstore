@@ -52,7 +52,10 @@ export default function DashboardPage() {
               <div className="value blue">{taka(stats.todayStockAdded)}</div>
             </div>
             <div className="card" style={{ borderLeft: '4px solid #3b82f6' }}>
-              <div className="label">সর্বমোট বিক্রি (পণ্য + রিচার্জ)</div>
+              <div className="label flex between align-center">
+                <span>সর্বমোট বিক্রি (পণ্য + রিচার্জ)</span>
+                <Link href="/admin/monthly-sales" className="blue" style={{ fontSize: 11 }}>এই মাসের বিক্রি →</Link>
+              </div>
               <div className="value blue">{taka(stats.totalSales)}</div>
               <div className="muted" style={{ fontSize: 11.5, marginTop: 4 }}>
                 পণ্য: {taka(stats.totalProductSales || 0)} • রিচার্জ: {taka(stats.totalRechargeSales || 0)}
@@ -74,13 +77,19 @@ export default function DashboardPage() {
                 <Link href="/admin/cash" className="blue" style={{ fontSize: 11 }}>বিস্তারিত →</Link>
               </div>
               <div className={`value ${stats.cashInHand >= 0 ? 'green' : 'red'}`}>{taka(stats.cashInHand)}</div>
+              <div className="muted" style={{ fontSize: 11.5, marginTop: 4 }}>
+                বিকাশ/মাল: <b>{taka(stats.drawer1Balance || 0)}</b> • বিক্রি/ভাংতি: <b>{taka(stats.drawer2Balance || 0)}</b>
+              </div>
             </div>
             <div className="card" style={{ borderLeft: '4px solid #2563eb' }}>
               <div className="label flex between align-center">
-                <span>বাড়ি থেকে আনা ক্যাশ</span>
+                <span>আজ বাড়ি থেকে আনা ক্যাশ</span>
                 <Link href="/admin/cash" className="blue" style={{ fontSize: 11 }}>এডিট ✏️</Link>
               </div>
-              <div className="value blue">{taka(stats.capitalFromHome)}</div>
+              <div className="value blue">{taka(stats.todayCapitalFromHome || 0)}</div>
+              <div className="muted" style={{ fontSize: 11.5, marginTop: 4 }}>
+                বিকাশ ও মাল কেনার ক্যাশ (বাক্স ১)
+              </div>
             </div>
             <div className="card">
               <div className="label">মোট বাকি / পাওনা (Total Due)</div>

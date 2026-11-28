@@ -321,7 +321,8 @@ export default function BkashPage() {
   }
 
   function openDailyHomeCashModal() {
-    setDailyHomeCashAmount(cashSummary.capitalFromHome ? String(cashSummary.capitalFromHome) : '');
+    const todayAmt = cashSummary.today?.todayCapitalFromHome ?? cashSummary.capitalFromHome ?? '';
+    setDailyHomeCashAmount(todayAmt ? String(todayAmt) : '');
     setDailyHomeCashDesc('আজকে বাড়ি থেকে আনা ক্যাশ');
     setShowDailyHomeCashModal(true);
   }
@@ -673,9 +674,9 @@ export default function BkashPage() {
               ✏️ পরিবর্তন
             </button>
           </div>
-          <div className="value blue" style={{ fontSize: 28 }}>{taka(cashSummary.capitalFromHome)}</div>
+          <div className="value blue" style={{ fontSize: 28 }}>{taka(cashSummary.today?.todayCapitalFromHome ?? cashSummary.capitalFromHome ?? 0)}</div>
           <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
-            বিকাশ ও মাল কেনার মূলধন
+            আজকের আনা ক্যাশ (বাক্স ১)
           </div>
         </div>
 
@@ -2017,7 +2018,7 @@ export default function BkashPage() {
 
             <form className="form-grid mt8" onSubmit={handleSaveDailyHomeCash}>
               <div style={{ gridColumn: '1 / -1', background: '#eff6ff', padding: '10px 14px', borderRadius: 8, fontSize: 13, color: '#1e40af' }}>
-                বর্তমান বাড়ি থেকে আনা ক্যাশ: <b>{taka(cashSummary.capitalFromHome || 0)}</b>
+                বর্তমান বাড়ি থেকে আনা ক্যাশ: <b>{taka(cashSummary.today?.todayCapitalFromHome ?? cashSummary.capitalFromHome ?? 0)}</b>
                 <br />
                 <span style={{ fontSize: 11.5, color: '#3b82f6' }}>
                   প্রতিদিনের আনা টাকা সরাসরি পরিবর্তন করতে পারেন। এটি আজকের ক্যাশে সেট হয়ে যাবে।

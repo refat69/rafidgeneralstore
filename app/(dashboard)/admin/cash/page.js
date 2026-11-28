@@ -15,10 +15,20 @@ export default function CashPage() {
   const [formCategory, setFormCategory] = useState('বাড়ি থেকে আনা (বিকাশ ও মাল কেনা)');
   const [formDesc, setFormDesc] = useState('');
 
-  // Daily Home Cash Edit Modal
+  // Drawer 1: Daily Home Cash Edit Modal (বিকাশ ও মাল কেনার ক্যাশ)
   const [showDailyHomeCashModal, setShowDailyHomeCashModal] = useState(false);
   const [dailyHomeCashAmount, setDailyHomeCashAmount] = useState('');
   const [dailyHomeCashDesc, setDailyHomeCashDesc] = useState('আজকে বাড়ি থেকে আনা ক্যাশ');
+
+  // Drawer 2: Sales Opening Change Edit Modal (আগের ভাংতি ক্যাশ)
+  const [showSalesOpeningModal, setShowSalesOpeningModal] = useState(false);
+  const [salesOpeningAmount, setSalesOpeningAmount] = useState('');
+  const [salesOpeningDesc, setSalesOpeningDesc] = useState('কাউন্টার ড্রয়ারে আগের ভাংতি ক্যাশ');
+
+  // Drawer 2: Withdraw Sales Cash Modal (দোকানের বিক্রি থেকে বাড়ি নেওয়া)
+  const [showWithdrawSalesModal, setShowWithdrawSalesModal] = useState(false);
+  const [withdrawSalesAmount, setWithdrawSalesAmount] = useState('');
+  const [withdrawSalesDesc, setWithdrawSalesDesc] = useState('আজকের বিক্রির ক্যাশ বাড়ি নিয়ে যাওয়া');
 
   // Transaction Edit Modal
   const [editingTx, setEditingTx] = useState(null);
@@ -37,8 +47,9 @@ export default function CashPage() {
       .catch(() => { });
   }
 
+  // Drawer 1: Open Daily Home Cash Modal
   function openDailyHomeCashModal() {
-    setDailyHomeCashAmount(data?.today?.todayCapitalFromHome ? String(data.today.todayCapitalFromHome) : '');
+    setDailyHomeCashAmount(data?.drawer1?.todayCapital ? String(data.drawer1.todayCapital) : '');
     setDailyHomeCashDesc('আজকে বাড়ি থেকে আনা ক্যাশ');
     setShowDailyHomeCashModal(true);
   }
@@ -70,6 +81,75 @@ export default function CashPage() {
     loadData();
   }
 
+  // Drawer 2: Open Opening Change Modal
+  function openSalesOpeningModal() {
+    setSalesOpeningAmount(data?.drawer2?.openingChange ? String(data.drawer2.openingChange) : '');
+    setSalesOpeningDesc('কাউন্টার ড্রয়ারে আগের ভাংতি ক্যাশ');
+    setShowSalesOpeningModal(true);
+  }
+
+  async function handleSaveSalesOpening(e) {
+    e.preventDefault();
+    const amt = Number(salesOpeningAmount);
+    if (isNaN(amt) || amt < 0) {
+      toast.error('সঠিক টাকার পরিমাণ লিখুন');
+      return;
+    }
+    setLoading(true);
+    const res = await fetch('/api/cash', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'set_sales_opening_cash',
+        amount: amt,
+        description: salesOpeningDesc.trim() || 'কাউন্টার ড্রয়ারে আগের ভাংতি ক্যাশ',
+      }),
+    });
+    setLoading(false);
+    if (!res.ok) {
+      toast.error('আগের ভাংতি ক্যাশ আপডেট করতে সমস্যা হয়েছে');
+      return;
+    }
+    toast.success('✅ আগের ভাংতি ক্যাশ সফলভাবে আপডেট হয়েছে!');
+    setShowSalesOpeningModal(false);
+    loadData();
+  }
+
+  // Drawer 2: Withdraw Sales Cash
+  function openWithdrawSalesModal() {
+    setWithdrawSalesAmount('');
+    setWithdrawSalesDesc('আজকের বিক্রির ক্যাশ বাড়ি নিয়ে যাওয়া');
+    setShowWithdrawSalesModal(true);
+  }
+
+  async function handleSaveWithdrawSales(e) {
+    e.preventDefault();
+    const amt = Number(withdrawSalesAmount);
+    if (isNaN(amt) || amt <= 0) {
+      toast.error('সঠিক টাকার পরিমাণ লিখুন');
+      return;
+    }
+    setLoading(true);
+    const res = await fetch('/api/cash', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'withdraw_sales_cash',
+        amount: amt,
+        description: withdrawSalesDesc.trim() || 'আজকের বিক্রির ক্যাশ বাড়ি নিয়ে যাওয়া',
+      }),
+    });
+    setLoading(false);
+    if (!res.ok) {
+      toast.error('বিক্রির ক্যাশ উত্তোলন সংরক্ষণ করতে সমস্যা হয়েছে');
+      return;
+    }
+    toast.success('✅ বাড়ি নিয়ে যাওয়া ক্যাশ সফলভাবে সংরক্ষিত হয়েছে!');
+    setShowWithdrawSalesModal(false);
+    loadData();
+  }
+
+  // Transaction Edit
   function openEditTxModal(tx) {
     setEditingTx(tx);
     setEditTxAmount(String(tx.amount || ''));
@@ -133,7 +213,7 @@ export default function CashPage() {
       return;
     }
 
-    toast.success(modalType === 'in' ? '✅ বাড়ি থেকে আনা ক্যাশ সফলভাবে জমা হয়েছে' : '✅ ক্যাশ উত্তোলন সংরক্ষিত হয়েছে');
+    toast.success(modalType === 'in' ? '✅ ক্যাশ জমা সফলভাবে সংরক্ষিত হয়েছে' : '✅ ক্যাশ উত্তোলন সংরক্ষিত হয়েছে');
     setModalType(null);
     setFormAmount('');
     setFormDesc('');
@@ -149,259 +229,375 @@ export default function CashPage() {
 
   if (!data) return <div className="empty mt">ক্যাশ হিসাব লোড হচ্ছে...</div>;
 
-  const { summary, today, transactions = [] } = data;
+  const { drawer1 = {}, drawer2 = {}, summary = {}, today = {}, transactions = [] } = data;
+  const totalCashInHand = data.cashInHand ?? ((drawer1.balance || 0) + (drawer2.balance || 0));
 
   return (
     <div>
       {/* Top Bar */}
       <div className="topbar">
         <div>
-          <h2>💵 ক্যাশবাক্স ও নগদ হিসাব (Cash & Capital)</h2>
+          <h2>💵 ক্যাশবাক্স ও নগদ হিসাব (Two Cash Drawers)</h2>
           <div className="sub">
-            বাড়ি থেকে আনা নগদ টাকা (বিকাশ ও মাল রাখার জন্য), দোকানের ক্যাশ জমা, খরচ ও ক্যাশবাক্সের বর্তমান স্থিতি
+            দোকানের ২টি পৃথক ক্যাশ ড্রয়ার: 📱 বিকাশ ও মাল কেনার ক্যাশ এবং 🛒 দোকান বিক্রি ও ভাংতি ক্যাশ
           </div>
         </div>
-        <div className="flex" style={{ gap: 10 }}>
+        <div className="flex" style={{ gap: 10, flexWrap: 'wrap' }}>
           <button
-            className="btn green"
-            onClick={() => {
-              setModalType('in');
-              setFormSource('home_capital');
-              setFormCategory('বাড়ি থেকে আনা (বিকাশ ও মাল কেনা)');
-              setFormDesc('বিকাশের ক্যাশ আউট ও নতুন মাল কেনার জন্য বাড়ি থেকে আনা ক্যাশ');
-              setFormAmount('');
-            }}
+            className="btn blue"
+            onClick={openDailyHomeCashModal}
           >
-            🏠 বাড়ি থেকে আনা ক্যাশ জমা
+            🏠 বাক্স ১: আনা ক্যাশ এডিট
+          </button>
+          <button
+            className="btn purple"
+            style={{ background: '#7c3aed', color: '#fff' }}
+            onClick={openSalesOpeningModal}
+          >
+            🪙 বাক্স ২: আগের ভাংতি এডিট
           </button>
           <button
             className="btn red"
-            onClick={() => {
-              setModalType('out');
-              setFormSource('withdraw_home');
-              setFormCategory('বাড়ি ফেরত / লাভ উত্তোলন');
-              setFormDesc('দিনের লাভ বা ক্যাশ বাড়ি নিয়ে যাওয়া');
-              setFormAmount('');
-            }}
+            onClick={openWithdrawSalesModal}
           >
-            📤 ক্যাশ বাড়ি পাঠানো / উত্তোলন
+            📤 বাক্স ২: ক্যাশ বাড়ি নেওয়া
           </button>
         </div>
       </div>
 
       {/* Top 4 KPI Cards */}
       <div className="grid cols-4 mb" style={{ marginBottom: 16 }}>
+        {/* Total Cash In Hand */}
         <div
           className="card"
           style={{
-            borderLeft: `5px solid ${summary.cashInHand >= 0 ? '#16a34a' : '#dc2626'}`,
-            background: summary.cashInHand >= 0 ? '#f0fdf4' : '#fef2f2',
+            borderLeft: `5px solid ${totalCashInHand >= 0 ? '#16a34a' : '#dc2626'}`,
+            background: totalCashInHand >= 0 ? '#f0fdf4' : '#fef2f2',
           }}
         >
-          <div className="label" style={{ fontWeight: 'bold' }}>💰 বর্তমানে ক্যাশবাক্সে থাকা ক্যাশ (Cash in Hand)</div>
-          <div className={`value ${summary.cashInHand >= 0 ? 'green' : 'red'}`} style={{ fontSize: 30 }}>
-            {taka(summary.cashInHand)}
+          <div className="label" style={{ fontWeight: 'bold' }}>💰 দোকানে সর্বমোট নগদ ক্যাশ (Total Cash)</div>
+          <div className={`value ${totalCashInHand >= 0 ? 'green' : 'red'}`} style={{ fontSize: 30 }}>
+            {taka(totalCashInHand)}
           </div>
           <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
-            দোকানের ক্যাশ ড্রয়ারে বর্তমানে থাকা প্রকৃত নগদ টাকা
+            বাক্স ১ ({taka(drawer1.balance || 0)}) + বাক্স ২ ({taka(drawer2.balance || 0)})
           </div>
         </div>
 
-        <div className="card" style={{ borderLeft: '4px solid #2563eb' }}>
+        {/* Drawer 1: bKash & Wholesale Cash */}
+        <div className="card" style={{ borderLeft: '4px solid #2563eb', background: '#eff6ff' }}>
           <div className="flex between align-center">
-            <span className="label">🏠 বাড়ি থেকে আনা ক্যাশ</span>
+            <span className="label" style={{ color: '#1e40af', fontWeight: 'bold' }}>📱 ক্যাশ বাক্স ১ (বিকাশ ও মাল)</span>
             <button
               className="btn sm blue"
               style={{ padding: '2px 8px', fontSize: 11 }}
               onClick={openDailyHomeCashModal}
             >
-              ✏️ পরিবর্তন
+              ✏️ এডিট
             </button>
           </div>
-          <div className="value blue">{taka(summary.capitalFromHome)}</div>
+          <div className="value blue">{taka(drawer1.balance || 0)}</div>
           <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
-            আজকের আনা: <b>{taka(today.todayCapitalFromHome)}</b>
+            আজকের আনা: <b>{taka(drawer1.todayCapital || 0)}</b>
           </div>
         </div>
 
-        <div className="card" style={{ borderLeft: '4px solid #059669' }}>
-          <div className="label">🛒 আজকের মোট নগদ জমা (Inflow)</div>
-          <div className="value green">{taka(today.todayCashIn)}</div>
+        {/* Drawer 2: Sales & Counter Cash */}
+        <div className="card" style={{ borderLeft: '4px solid #059669', background: '#ecfdf5' }}>
+          <div className="flex between align-center">
+            <span className="label" style={{ color: '#065f46', fontWeight: 'bold' }}>🛒 ক্যাশ বাক্স ২ (বিক্রি ও ভাংতি)</span>
+            <button
+              className="btn sm green"
+              style={{ padding: '2px 8px', fontSize: 11 }}
+              onClick={openSalesOpeningModal}
+            >
+              ✏️ এডিট
+            </button>
+          </div>
+          <div className="value green">{taka(drawer2.balance || 0)}</div>
           <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
-            আজকের বিক্রি, রিচার্জ, বিকাশ ক্যাশ-ইন ও মূলধন
+            আগের ভাংতি: <b>{taka(drawer2.openingChange || 0)}</b>
           </div>
         </div>
 
+        {/* Cash Withdrawn to Home Today */}
         <div className="card" style={{ borderLeft: '4px solid #e11d48' }}>
-          <div className="label">💸 আজকের মোট নগদ খরচ (Outflow)</div>
-          <div className="value red">{taka(today.todayCashOut)}</div>
+          <div className="flex between align-center">
+            <span className="label">📤 আজ বাড়ি নিয়ে যাওয়া ক্যাশ</span>
+            <button
+              className="btn sm red"
+              style={{ padding: '2px 8px', fontSize: 11 }}
+              onClick={openWithdrawSalesModal}
+            >
+              ➕ নতুন
+            </button>
+          </div>
+          <div className="value red">{taka(drawer2.todayWithdrawnHome || today.todayWithdrawnToHome || 0)}</div>
           <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
-            আজকের বিকাশ ক্যাশ-আউট, মাল কেনা ও অন্যান্য খরচ
+            বিক্রির ক্যাশ থেকে বাড়ি ফেরত নেওয়া টাকা
           </div>
         </div>
       </div>
 
-      {/* Cash Flow Mechanics & Guide Card */}
+      {/* Two Dedicated Cash Boxes (Side-by-Side) */}
+      <div className="grid cols-2 mb" style={{ marginBottom: 18, gap: 16 }}>
+        {/* =========================================
+            DRAWER 1: বিকাশ ও পাইকারি মাল কেনার ক্যাশ
+            ========================================= */}
+        <div
+          className="card"
+          style={{
+            border: '2px solid #93c5fd',
+            borderRadius: 12,
+            background: '#ffffff',
+            boxShadow: '0 4px 6px -1px rgba(0,0,0,0.06)',
+          }}
+        >
+          <div
+            style={{
+              background: 'linear-gradient(135deg, #1e40af 0%, #3b82f6 100%)',
+              color: '#ffffff',
+              padding: '12px 16px',
+              borderRadius: '10px 10px 0 0',
+              margin: '-16px -16px 14px -16px',
+            }}
+          >
+            <div className="flex between align-center">
+              <div>
+                <h3 style={{ margin: 0, color: '#fff', fontSize: 16 }}>📱 ক্যাশ বাক্স ১: বিকাশ ও পাইকারি মাল কেনার ক্যাশ</h3>
+                <div style={{ fontSize: 12, opacity: 0.9, marginTop: 2 }}>
+                  বিকাশ ক্যাশআউট ও কোম্পানির মাল কেনার মূলধন
+                </div>
+              </div>
+              <button
+                className="btn sm"
+                style={{ background: '#ffffff', color: '#1e40af', fontWeight: 'bold' }}
+                onClick={openDailyHomeCashModal}
+              >
+                ✏️ আনা ক্যাশ এডিট
+              </button>
+            </div>
+          </div>
+
+          <div
+            style={{
+              background: '#eff6ff',
+              padding: '8px 12px',
+              borderRadius: 8,
+              fontSize: 12.5,
+              color: '#1e40af',
+              marginBottom: 12,
+              border: '1px solid #bfdbfe',
+            }}
+          >
+            💡 <b>নিয়ম:</b> এই ক্যাশে পূর্বের ডাটা জমা থাকে না। প্রতিদিন বাড়ি থেকে যত টাকা আনবেন, ঠিক তত টাকা দিয়ে শুরু হবে।
+          </div>
+
+          <div style={{ fontSize: 13.5, lineHeight: 2.2 }}>
+            <div className="flex between" style={{ borderBottom: '1px dashed #e2e8f0', paddingBottom: 2 }}>
+              <span>🏠 <b>আজকে বাড়ি থেকে আনা ক্যাশ:</b></span>
+              <span className="flex align-center gap">
+                <b className="blue" style={{ fontSize: 15 }}>+{taka(drawer1.todayCapital || 0)}</b>
+                <button
+                  className="btn sm text blue"
+                  style={{ padding: '0 4px', fontSize: 11 }}
+                  onClick={openDailyHomeCashModal}
+                >
+                  [এডিট]
+                </button>
+              </span>
+            </div>
+
+            <div className="flex between" style={{ borderBottom: '1px dashed #e2e8f0', paddingBottom: 2 }}>
+              <span>📲 আজকের বিকাশ ক্যাশ-ইন (কাস্টমার থেকে নগদ প্রাপ্তি):</span>
+              <b className="green">+{taka(drawer1.bkashCashIn || 0)}</b>
+            </div>
+
+            <div className="flex between" style={{ borderBottom: '1px dashed #e2e8f0', paddingBottom: 2, color: '#dc2626' }}>
+              <span>💸 আজকের বিকাশ ক্যাশ-আউট (কাস্টমারকে দেওয়া নগদ ক্যাশ):</span>
+              <b>-{taka(drawer1.bkashCashOut || 0)}</b>
+            </div>
+
+            <div className="flex between" style={{ borderBottom: '1px dashed #e2e8f0', paddingBottom: 2, color: '#dc2626' }}>
+              <span>📦 আজকের পাইকারি মাল কেনা (নগদ পরিশোধ):</span>
+              <b>-{taka(drawer1.stockPurchases || 0)}</b>
+            </div>
+
+            {(drawer1.bundlePurchases || 0) > 0 && (
+              <div className="flex between" style={{ borderBottom: '1px dashed #e2e8f0', paddingBottom: 2, color: '#dc2626' }}>
+                <span>📦 আজকের ক্যাশ দিয়ে কেনা বিকাশ বান্ডেল:</span>
+                <b>-{taka(drawer1.bundlePurchases || 0)}</b>
+              </div>
+            )}
+
+            <div
+              className="flex between mt8"
+              style={{
+                background: '#eff6ff',
+                padding: '10px 14px',
+                borderRadius: 8,
+                fontWeight: 'bold',
+                fontSize: 16,
+                borderTop: '2px solid #3b82f6',
+                marginTop: 12,
+              }}
+            >
+              <span style={{ color: '#1e40af' }}>📱 বাক্স ১ বর্তমান ক্যাশ স্থিতি:</span>
+              <span className={(drawer1.balance || 0) >= 0 ? 'blue' : 'red'} style={{ fontSize: 19 }}>
+                {taka(drawer1.balance || 0)}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* =========================================
+            DRAWER 2: দোকান বিক্রি ও ভাংতি ক্যাশ
+            ========================================= */}
+        <div
+          className="card"
+          style={{
+            border: '2px solid #86efac',
+            borderRadius: 12,
+            background: '#ffffff',
+            boxShadow: '0 4px 6px -1px rgba(0,0,0,0.06)',
+          }}
+        >
+          <div
+            style={{
+              background: 'linear-gradient(135deg, #15803d 0%, #22c55e 100%)',
+              color: '#ffffff',
+              padding: '12px 16px',
+              borderRadius: '10px 10px 0 0',
+              margin: '-16px -16px 14px -16px',
+            }}
+          >
+            <div className="flex between align-center">
+              <div>
+                <h3 style={{ margin: 0, color: '#fff', fontSize: 16 }}>🛒 ক্যাশ বাক্স ২: দোকান বিক্রি ও ভাংতি ক্যাশ</h3>
+                <div style={{ fontSize: 12, opacity: 0.9, marginTop: 2 }}>
+                  পণ্য বিক্রি, রিচার্জ ও ক্যাশবাক্সে থাকা আগের ভাংতি টাকা
+                </div>
+              </div>
+              <div className="flex gap">
+                <button
+                  className="btn sm"
+                  style={{ background: '#ffffff', color: '#15803d', fontWeight: 'bold' }}
+                  onClick={openSalesOpeningModal}
+                >
+                  🪙 ভাংতি এডিট
+                </button>
+                <button
+                  className="btn sm red"
+                  style={{ fontWeight: 'bold' }}
+                  onClick={openWithdrawSalesModal}
+                >
+                  📤 বাড়ি নেওয়া
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div
+            style={{
+              background: '#f0fdf4',
+              padding: '8px 12px',
+              borderRadius: 8,
+              fontSize: 12.5,
+              color: '#166534',
+              marginBottom: 12,
+              border: '1px solid #bbf7d0',
+            }}
+          >
+            💡 <b>নিয়ম:</b> বিক্রির সব টাকা বাড়ি না নিলেও ক্যাশবাক্সে যে ভাংতি টাকা থেকে যায়, তা এই ড্রয়ারে যোগ হয়ে হিসাব নিখুঁত রাখে।
+          </div>
+
+          <div style={{ fontSize: 13.5, lineHeight: 2.2 }}>
+            <div className="flex between" style={{ borderBottom: '1px dashed #e2e8f0', paddingBottom: 2 }}>
+              <span>🪙 <b>আগের ভাংতি ক্যাশ (ড্রয়ারে থাকা টাকা):</b></span>
+              <span className="flex align-center gap">
+                <b className="green" style={{ fontSize: 15 }}>+{taka(drawer2.openingChange || 0)}</b>
+                <button
+                  className="btn sm text green"
+                  style={{ padding: '0 4px', fontSize: 11 }}
+                  onClick={openSalesOpeningModal}
+                >
+                  [এডিট]
+                </button>
+              </span>
+            </div>
+
+            <div className="flex between" style={{ borderBottom: '1px dashed #e2e8f0', paddingBottom: 2 }}>
+              <span>🛒 আজকের পণ্যের নগদ বিক্রি থেকে পাওয়া:</span>
+              <b className="green">+{taka(drawer2.todaySalesCash || 0)}</b>
+            </div>
+
+            <div className="flex between" style={{ borderBottom: '1px dashed #e2e8f0', paddingBottom: 2 }}>
+              <span>⚡ আজকের মোবাইল রিচার্জ ক্যাশ গ্রহণ:</span>
+              <b className="green">+{taka(drawer2.todayRechargeCash || 0)}</b>
+            </div>
+
+            <div className="flex between" style={{ borderBottom: '1px dashed #e2e8f0', paddingBottom: 2, color: '#dc2626' }}>
+              <span>🔻 আজকের দোকানের সাধারণ নগদ খরচ:</span>
+              <b>-{taka(drawer2.todayExpensesCash || 0)}</b>
+            </div>
+
+            <div className="flex between" style={{ borderBottom: '1px dashed #e2e8f0', paddingBottom: 2, color: '#dc2626' }}>
+              <span>📤 আজকের বিক্রি থেকে বাড়ি নিয়ে যাওয়া ক্যাশ:</span>
+              <span className="flex align-center gap">
+                <b>-{taka(drawer2.todayWithdrawnHome || 0)}</b>
+                <button
+                  className="btn sm text red"
+                  style={{ padding: '0 4px', fontSize: 11 }}
+                  onClick={openWithdrawSalesModal}
+                >
+                  [বাড়ি নেওয়া]
+                </button>
+              </span>
+            </div>
+
+            <div
+              className="flex between mt8"
+              style={{
+                background: '#f0fdf4',
+                padding: '10px 14px',
+                borderRadius: 8,
+                fontWeight: 'bold',
+                fontSize: 16,
+                borderTop: '2px solid #22c55e',
+                marginTop: 12,
+              }}
+            >
+              <span style={{ color: '#166534' }}>🛒 বাক্স ২ বর্তমান ক্যাশ স্থিতি:</span>
+              <span className={(drawer2.balance || 0) >= 0 ? 'green' : 'red'} style={{ fontSize: 19 }}>
+                {taka(drawer2.balance || 0)}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Total Drawer Summary Banner */}
       <div
         className="card mb"
         style={{
-          background: 'linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%)',
-          border: '1px solid #cbd5e1',
-          padding: '14px 18px',
-          marginBottom: 16,
+          background: 'linear-gradient(135deg, #0f172a 0%, #1e293b 100%)',
+          color: '#ffffff',
+          padding: '16px 20px',
+          borderRadius: 12,
+          marginBottom: 18,
         }}
       >
-        <div style={{ fontWeight: 'bold', color: '#0f172a', fontSize: 14.5, marginBottom: 8 }}>
-          💡 ক্যাশবাক্স ও নগদ টাকার হিসাব বোঝার সহজ নিয়ম:
-        </div>
-        <div className="grid cols-3" style={{ gap: 12, fontSize: 13, lineHeight: 1.7 }}>
-          <div style={{ background: '#ffffff', padding: '10px 14px', borderRadius: 8, borderLeft: '4px solid #16a34a' }}>
-            <b style={{ color: '#15803d', fontSize: 13.5 }}>🟢 ক্যাশবাক্সে নগদ টাকা বাড়ে (+)</b>
-            <div>• <b>🏠 বাড়ি থেকে আনা ক্যাশ:</b> বিকাশ ও নতুন মাল তোলার জন্য আনা মূলধন</div>
-            <div>• <b>📲 বিকাশ ক্যাশ-ইন / সেন্ড মানি:</b> কাস্টমার নগদ ক্যাশ দিলো, সিম থেকে ব্যালেন্স নিলো</div>
-            <div>• <b>🛒 পণ্যের নগদ বিক্রি:</b> দোকানে কাস্টমার পণ্য কিনে ক্যাশ টাকা পরিশোধ করলো</div>
-            <div>• <b>⚡ মোবাইল রিচার্জ:</b> রিচার্জে কাস্টমার থেকে নগদ ক্যাশ গ্রহণ</div>
-          </div>
-          <div style={{ background: '#ffffff', padding: '10px 14px', borderRadius: 8, borderLeft: '4px solid #dc2626' }}>
-            <b style={{ color: '#b91c1c', fontSize: 13.5 }}>🔴 ক্যাশবাক্স থেকে নগদ টাকা কমে (−)</b>
-            <div>• <b>💸 বিকাশ ক্যাশ-আউট:</b> কাস্টমার সিমে ব্যালেন্স দিলো, আপনি ড্রয়ার থেকে নগদ ক্যাশ দিলেন</div>
-            <div>• <b>📦 নতুন মাল কেনা:</b> পাইকারি মহাজন বা কোম্পানিকে মালামাল ক্রয়ে নগদ পরিশোধ</div>
-            <div>• <b>🔻 সাধারণ দোকান খরচ:</b> ভাড়া, বিদ্যুৎ, চা-নাস্তা বা ক্যাশ দিয়ে বান্ডেল ক্রয়</div>
-            <div>• <b>📤 বাড়ি ফেরত / উত্তোলন:</b> ক্যাশবাক্স থেকে লাভ বা টাকা বাড়ি নিয়ে যাওয়া</div>
-          </div>
-          <div style={{ background: '#ffffff', padding: '10px 14px', borderRadius: 8, borderLeft: '4px solid #2563eb' }}>
-            <b style={{ color: '#1d4ed8', fontSize: 13.5 }}>🟦 ক্যাশবাক্সের বর্তমান আসল ক্যাশ</b>
-            <div>• <b>হাতে থাকা ক্যাশ = মোট জমা − মোট খরচ</b></div>
-            <div>• আপনি বাড়ি থেকে ক্যাশ আনলে ড্রয়ারে টাকা বাড়বে। কাস্টমার ক্যাশআউট নিলে বা নতুন মাল কিনলে ড্রয়ারের টাকা কমবে।</div>
-            <div className="mt" style={{ marginTop: 6, fontWeight: 'bold', color: '#047857' }}>
-              ✓ এই হিসাবের সাথে আপনার ড্রয়ারের ক্যাশ সবসময় ১০০% নিখুঁত থাকবে।
+        <div className="flex between align-center" style={{ flexWrap: 'wrap', gap: 12 }}>
+          <div>
+            <div style={{ fontSize: 13, color: '#94a3b8' }}>দোকানের ক্যাশ ড্রয়ার দুটির সম্মিলিত যোগফল:</div>
+            <div style={{ fontSize: 22, fontWeight: 'bold', color: '#38bdf8', marginTop: 2 }}>
+              📱 বাক্স ১: {taka(drawer1.balance || 0)} &nbsp;+&nbsp; 🛒 বাক্স ২: {taka(drawer2.balance || 0)}
             </div>
           </div>
-        </div>
-      </div>
-
-      {/* 2-Column Breakdown Sections */}
-      <div className="grid cols-2 mb" style={{ marginBottom: 16 }}>
-        {/* Left Column: Today Cash Reconciliation */}
-        <div className="card">
-          <div className="flex between align-center mb8" style={{ borderBottom: '1px solid var(--border)', paddingBottom: 8 }}>
-            <h3 style={{ margin: 0 }}>📅 আজকের ক্যাশ রিকনসিলিয়েশন (Today's Cash Ledger)</h3>
-            <span className={`badge ${today.todayNetCashFlow >= 0 ? 'green' : 'red'}`}>
-              আজকের নিট ক্যাশ: {today.todayNetCashFlow >= 0 ? '+' : ''}{taka(today.todayNetCashFlow)}
-            </span>
-          </div>
-
-          <div style={{ fontSize: 13.5, lineHeight: 2.1 }}>
-            <div className="flex between" style={{ borderBottom: '1px dashed #e2e8f0' }}>
-              <span>🏠 আজকের বাড়ি থেকে আনা ক্যাশ:</span>
-              <b className="blue">+{taka(today.todayCapitalFromHome)}</b>
-            </div>
-            <div className="flex between" style={{ borderBottom: '1px dashed #e2e8f0' }}>
-              <span>🛒 আজকের নগদ বিক্রি থেকে পাওয়া:</span>
-              <b className="green">+{taka(today.todaySalesCash)}</b>
-            </div>
-            <div className="flex between" style={{ borderBottom: '1px dashed #e2e8f0' }}>
-              <span>⚡ আজকের মোবাইল রিচার্জ ক্যাশ গ্রহণ:</span>
-              <b className="green">+{taka(today.todayRechargeCash)}</b>
-            </div>
-            <div className="flex between" style={{ borderBottom: '1px dashed #e2e8f0' }}>
-              <span>📲 আজকের বিকাশ ক্যাশ-ইন (কাস্টমার থেকে প্রাপ্ত):</span>
-              <b className="green">+{taka(today.todayBkashCashIn)}</b>
-            </div>
-            <div className="flex between" style={{ borderBottom: '1px dashed #e2e8f0', color: '#dc2626' }}>
-              <span>💸 আজকের বিকাশ ক্যাশ-আউট (কাস্টমারকে দেওয়া নগদ):</span>
-              <b>-{taka(today.todayBkashCashOut)}</b>
-            </div>
-            <div className="flex between" style={{ borderBottom: '1px dashed #e2e8f0', color: '#dc2626' }}>
-              <span>📦 আজকের নতুন মাল কেনার নগদ খরচ:</span>
-              <b>-{taka(today.todayStockPurchaseCash)}</b>
-            </div>
-            <div className="flex between" style={{ borderBottom: '1px dashed #e2e8f0', color: '#dc2626' }}>
-              <span>🔻 আজকের দোকানের সাধারণ নগদ খরচ:</span>
-              <b>-{taka(today.todayExpensesCash)}</b>
-            </div>
-            {today.todayBundleCashOut > 0 && (
-              <div className="flex between" style={{ borderBottom: '1px dashed #e2e8f0', color: '#dc2626' }}>
-                <span>📦 আজকের ক্যাশ দিয়ে কেনা সেন্ড মানি বান্ডেল:</span>
-                <b>-{taka(today.todayBundleCashOut)}</b>
-              </div>
-            )}
-            {today.todayWithdrawnToHome > 0 && (
-              <div className="flex between" style={{ borderBottom: '1px dashed #e2e8f0', color: '#dc2626' }}>
-                <span>📤 আজকের বাড়ি ফেরত পাঠানো ক্যাশ / উত্তোলন:</span>
-                <b>-{taka(today.todayWithdrawnToHome)}</b>
-              </div>
-            )}
-            <div
-              className="flex between mt8"
-              style={{
-                background: '#f8fafc',
-                padding: '8px 12px',
-                borderRadius: 8,
-                fontWeight: 'bold',
-                fontSize: 15,
-                borderTop: '2px solid var(--border)',
-              }}
-            >
-              <span>বর্তমান ক্যাশবাক্স ক্লোজিং স্থিতি:</span>
-              <span className={summary.cashInHand >= 0 ? 'green' : 'red'}>{taka(summary.cashInHand)}</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Right Column: Overall All-time Cash Breakdown */}
-        <div className="card">
-          <div className="flex between align-center mb8" style={{ borderBottom: '1px solid var(--border)', paddingBottom: 8 }}>
-            <h3 style={{ margin: 0 }}>📊 সামগ্রিক সর্বকালীন ক্যাশ প্রবাহ (All-Time Cash Flow)</h3>
-            <span className="muted" style={{ fontSize: 12 }}>দোকানের শুরু থেকে আজ পর্যন্ত</span>
-          </div>
-
-          <div style={{ fontSize: 13.5, lineHeight: 2.1 }}>
-            <div className="flex between" style={{ borderBottom: '1px dashed #e2e8f0' }}>
-              <span>🏠 বাড়ি থেকে আনা মোট মূলধন:</span>
-              <b className="blue">+{taka(summary.capitalFromHome)}</b>
-            </div>
-            <div className="flex between" style={{ borderBottom: '1px dashed #e2e8f0' }}>
-              <span>🛒 মোট নগদ বিক্রি:</span>
-              <b className="green">+{taka(summary.salesCash)}</b>
-            </div>
-            <div className="flex between" style={{ borderBottom: '1px dashed #e2e8f0' }}>
-              <span>⚡ মোট রিচার্জ ক্যাশ গ্রহণ:</span>
-              <b className="green">+{taka(summary.rechargeCash)}</b>
-            </div>
-            <div className="flex between" style={{ borderBottom: '1px dashed #e2e8f0' }}>
-              <span>📲 মোট বিকাশ ক্যাশ-ইন গ্রহণ:</span>
-              <b className="green">+{taka(summary.bkashCashIn)}</b>
-            </div>
-            <div className="flex between" style={{ borderBottom: '1px dashed #e2e8f0', color: '#dc2626' }}>
-              <span>💸 বিকাশ ক্যাশ-আউটে কাস্টমারকে মোট প্রদত্ত নগদ:</span>
-              <b>-{taka(summary.bkashCashOut)}</b>
-            </div>
-            <div className="flex between" style={{ borderBottom: '1px dashed #e2e8f0', color: '#dc2626' }}>
-              <span>📦 পাইকারি মাল ক্রয়ে মোট নগদ খরচ:</span>
-              <b>-{taka(summary.stockPurchaseCash)}</b>
-            </div>
-            <div className="flex between" style={{ borderBottom: '1px dashed #e2e8f0', color: '#dc2626' }}>
-              <span>🔻 মোট দোকানের সাধারণ নগদ খরচ:</span>
-              <b>-{taka(summary.expensesCash)}</b>
-            </div>
-            <div className="flex between" style={{ borderBottom: '1px dashed #e2e8f0', color: '#dc2626' }}>
-              <span>📤 বাড়ি ফেরত পাঠানো মোট ক্যাশ:</span>
-              <b>-{taka(summary.withdrawnToHome)}</b>
-            </div>
-            <div
-              className="flex between mt8"
-              style={{
-                background: summary.cashInHand >= 0 ? '#ecfdf5' : '#fef2f2',
-                padding: '8px 12px',
-                borderRadius: 8,
-                fontWeight: 'bold',
-                fontSize: 15,
-                borderTop: '2px solid var(--border)',
-              }}
-            >
-              <span>হাতে থাকা মোট নিট ক্যাশ:</span>
-              <span className={summary.cashInHand >= 0 ? 'green' : 'red'}>{taka(summary.cashInHand)}</span>
+          <div style={{ textAlign: 'right' }}>
+            <div style={{ fontSize: 13, color: '#94a3b8' }}>ড্রয়ারে থাকা মোট আসল ক্যাশ:</div>
+            <div style={{ fontSize: 26, fontWeight: 'bold', color: '#4ade80' }}>
+              {taka(totalCashInHand)}
             </div>
           </div>
         </div>
@@ -410,8 +606,38 @@ export default function CashPage() {
       {/* Cash Transaction History */}
       <div className="card">
         <div className="flex between align-center mb8">
-          <h3>📋 বাড়ি থেকে আনা ও উত্তোলিত ক্যাশের লেজার হিস্টোরি</h3>
-          <span className="muted" style={{ fontSize: 13 }}>মোট {transactions.length} টি রেকর্ড</span>
+          <div>
+            <h3 style={{ margin: 0 }}>📋 ক্যাশ জমা ও উত্তোলনের লেজার খাতা</h3>
+            <div className="sub" style={{ fontSize: 12, marginTop: 2 }}>
+              বাড়ি থেকে আনা ক্যাশ, আগের ভাংতি টাকা ও ক্যাশ উত্তোলনের রেকর্ড
+            </div>
+          </div>
+          <div className="flex gap">
+            <button
+              className="btn sm green"
+              onClick={() => {
+                setModalType('in');
+                setFormSource('home_capital');
+                setFormCategory('বাড়ি থেকে আনা (বিকাশ ও মাল কেনা)');
+                setFormDesc('বিকাশের ক্যাশ আউট ও নতুন মাল কেনার জন্য বাড়ি থেকে আনা ক্যাশ');
+                setFormAmount('');
+              }}
+            >
+              ➕ নতুন ক্যাশ জমা
+            </button>
+            <button
+              className="btn sm red"
+              onClick={() => {
+                setModalType('out');
+                setFormSource('withdraw_home');
+                setFormCategory('বাড়ি ফেরত / লাভ উত্তোলন');
+                setFormDesc('দিনের লাভ বা ক্যাশ বাড়ি নিয়ে যাওয়া');
+                setFormAmount('');
+              }}
+            >
+              ➖ ক্যাশ উত্তোলন
+            </button>
+          </div>
         </div>
 
         <div className="table-wrap mt8">
@@ -419,6 +645,7 @@ export default function CashPage() {
             <thead>
               <tr>
                 <th>তারিখ ও সময়</th>
+                <th>ক্যাশ বাক্স</th>
                 <th>ধরন</th>
                 <th>ক্যাটাগরি</th>
                 <th>বিবরণ / উদ্দেশ্য</th>
@@ -429,6 +656,9 @@ export default function CashPage() {
             <tbody>
               {transactions.map((t) => {
                 const isIn = t.type === 'in';
+                const isDrawer1 = t.source === 'home_capital' || (t.category && (t.category.includes('মাল') || t.category.includes('বিকাশ')));
+                const isDrawer2 = t.source === 'sales_opening_cash' || t.source === 'withdraw_home' || t.source === 'withdraw_sales' || (t.category && (t.category.includes('ভাংতি') || t.category.includes('বিক্রি')));
+
                 return (
                   <tr key={t._id}>
                     <td>
@@ -437,8 +667,13 @@ export default function CashPage() {
                       </div>
                     </td>
                     <td>
+                      <span className={`badge ${isDrawer1 ? 'blue' : isDrawer2 ? 'green' : 'gray'}`} style={{ fontSize: 11 }}>
+                        {isDrawer1 ? '📱 বাক্স ১ (বিকাশ/মাল)' : isDrawer2 ? '🛒 বাক্স ২ (বিক্রি/ভাংতি)' : 'সাধারণ'}
+                      </span>
+                    </td>
+                    <td>
                       <span className={`badge ${isIn ? 'green' : 'red'}`}>
-                        {isIn ? '🏠 ক্যাশ ইন (জমা)' : '📤 ক্যাশ আউট (উত্তোলন)'}
+                        {isIn ? '➕ ক্যাশ ইন' : '➖ ক্যাশ আউট'}
                       </span>
                     </td>
                     <td><b>{t.category}</b></td>
@@ -468,8 +703,8 @@ export default function CashPage() {
               })}
               {transactions.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="empty">
-                    এখনো কোনো বাড়ি থেকে আনা বা ক্যাশ উত্তোলনের রেকর্ড নেই। উপরের বাটন ব্যবহার করে যোগ করুন।
+                  <td colSpan={7} className="empty">
+                    এখনো কোনো ক্যাশ লেনদেনের রেকর্ড নেই।
                   </td>
                 </tr>
               )}
@@ -478,140 +713,7 @@ export default function CashPage() {
         </div>
       </div>
 
-      {/* Modal for In/Out Form */}
-      {modalType && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(0,0,0,0.5)',
-            display: 'flex',
-            justifyContent: 'center',
-            alignItems: 'center',
-            zIndex: 9999,
-          }}
-        >
-          <div className="card" style={{ width: '480px', maxWidth: '92%', background: '#fff' }}>
-            <div className="flex between align-center mb8">
-              <h3 style={{ margin: 0 }}>
-                {modalType === 'in' ? '🏠 বাড়ি থেকে আনা ক্যাশ জমা করুন' : '📤 ক্যাশ বাড়ি ফেরত / উত্তোলন করুন'}
-              </h3>
-              <button className="btn sm text gray" onClick={() => setModalType(null)}>✕</button>
-            </div>
-
-            <form className="form-grid mt8" onSubmit={handleAddCashTx}>
-              <div>
-                <label>টাকার পরিমাণ (৳) *</label>
-                <input
-                  type="number"
-                  placeholder="যেমন: ৫০০০০"
-                  value={formAmount}
-                  onChange={(e) => setFormAmount(e.target.value)}
-                  style={{ fontSize: 17, fontWeight: 'bold' }}
-                  required
-                  autoFocus
-                />
-              </div>
-
-              <div>
-                <label>ক্যাটাগরি / উদ্দেশ্য</label>
-                {modalType === 'in' ? (
-                  <select
-                    value={formCategory}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setFormCategory(val);
-                      if (val === 'অন্যান্য ক্যাশ জমা') {
-                        setFormSource('other_in');
-                        setFormDesc('দোকানের ক্যাশবাক্সে সাধারণ ক্যাশ জমা');
-                      } else {
-                        setFormSource('home_capital');
-                        if (val.includes('বিকাশ ও মাল')) {
-                          setFormDesc('বিকাশের ক্যাশ আউট ও নতুন মাল কেনার জন্য বাড়ি থেকে আনা ক্যাশ');
-                        } else if (val.includes('বিকাশ')) {
-                          setFormDesc('বিকাশ ক্যাশআউট সার্ভিসের জন্য আনা ক্যাশ');
-                        } else if (val.includes('মাল')) {
-                          setFormDesc('পাইকারি মাল কেনার জন্য আনা ক্যাশ');
-                        } else {
-                          setFormDesc('দোকানে মূলধন বাবদ আনা ক্যাশ');
-                        }
-                      }
-                    }}
-                  >
-                    <option value="বাড়ি থেকে আনা (বিকাশ ও মাল কেনা)">🏠 বাড়ি থেকে আনা (বিকাশ ও মাল কেনা)</option>
-                    <option value="বিকাশ ক্যাশআউট মূলধন">📱 বিকাশ ক্যাশআউট মূলধন</option>
-                    <option value="পাইকারি মাল কেনার টাকা">📦 পাইকারি মাল কেনার টাকা</option>
-                    <option value="দোকানে সাধারণ মূলধন বৃদ্ধি">💼 দোকানে সাধারণ মূলধন বৃদ্ধি</option>
-                    <option value="অন্যান্য ক্যাশ জমা">➕ অন্যান্য ক্যাশ জমা</option>
-                  </select>
-                ) : (
-                  <select
-                    value={formCategory}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setFormCategory(val);
-                      if (val === 'অন্যান্য ক্যাশ উত্তোলন') {
-                        setFormSource('other_out');
-                        setFormDesc('দোকানের ক্যাশবাক্স থেকে অন্যান্য ক্যাশ উত্তোলন');
-                      } else {
-                        setFormSource('withdraw_home');
-                        if (val.includes('দিনের লাভ')) {
-                          setFormDesc('দিনের অর্জিত লাভ বাড়ি নিয়ে যাওয়া');
-                        } else {
-                          setFormDesc('মালিকের ব্যক্তিগত খরচ / উত্তোলন');
-                        }
-                      }
-                    }}
-                  >
-                    <option value="বাড়ি ফেরত / লাভ উত্তোলন">🏠 বাড়ি ফেরত / লাভ উত্তোলন</option>
-                    <option value="মালিকের ব্যক্তিগত খরচ">👤 মালিকের ব্যক্তিগত খরচ</option>
-                    <option value="অন্যান্য ক্যাশ উত্তোলন">➖ অন্যান্য ক্যাশ উত্তোলন</option>
-                  </select>
-                )}
-              </div>
-
-              <div>
-                <label>বিবরণ (নোট)</label>
-                <input
-                  value={formDesc}
-                  onChange={(e) => setFormDesc(e.target.value)}
-                  placeholder="বিবরণ লিখুন"
-                />
-              </div>
-
-              <div
-                style={{
-                  background: modalType === 'in' ? '#f0fdf4' : '#fef2f2',
-                  padding: '10px 14px',
-                  borderRadius: 8,
-                  fontSize: 12.5,
-                  color: modalType === 'in' ? '#166534' : '#991b1b',
-                }}
-              >
-                {modalType === 'in'
-                  ? '💡 এই টাকাটি আপনার বর্তমান ক্যাশবাক্স এবং বাড়ি থেকে আনা মূলধনের সাথে যোগ হবে।'
-                  : 'ℹ️ এই টাকাটি আপনার বর্তমান ক্যাশবাক্স থেকে কমে যাবে (উত্তোলন হিসেবে নথিভুক্ত হবে)।'}
-              </div>
-
-              <div className="flex gap mt" style={{ marginTop: 8 }}>
-                <button
-                  type="submit"
-                  className={`btn ${modalType === 'in' ? 'green' : 'red'}`}
-                  style={{ flex: 1 }}
-                  disabled={loading}
-                >
-                  {loading ? 'সংরক্ষণ হচ্ছে...' : modalType === 'in' ? '➕ ক্যাশ জমা নিশ্চিত করুন' : '➖ ক্যাশ উত্তোলন নিশ্চিত করুন'}
-                </button>
-                <button type="button" className="btn gray" onClick={() => setModalType(null)}>
-                  বাতিল
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Daily Home Cash Edit Modal */}
+      {/* Drawer 1: Daily Home Cash Modal */}
       {showDailyHomeCashModal && (
         <div
           style={{
@@ -627,22 +729,22 @@ export default function CashPage() {
           <div className="card" style={{ width: '480px', maxWidth: '92%', background: '#fff' }}>
             <div className="flex between align-center mb8">
               <h3 style={{ margin: 0, color: '#1e40af' }}>
-                🏠 বাড়ি থেকে আনা ক্যাশ এডিট / সেট করুন
+                📱 বাক্স ১: আজকে বাড়ি থেকে আনা ক্যাশ সেট/এডিট করুন
               </h3>
               <button className="btn sm text gray" onClick={() => setShowDailyHomeCashModal(false)}>✕</button>
             </div>
 
             <form className="form-grid mt8" onSubmit={handleSaveDailyHomeCash}>
               <div style={{ background: '#eff6ff', padding: '10px 14px', borderRadius: 8, fontSize: 13, color: '#1e40af' }}>
-                আজকের বর্তমান আনা ক্যাশ: <b>{taka(data?.today?.todayCapitalFromHome || 0)}</b>
+                বর্তমান আনা ক্যাশ: <b>{taka(drawer1.todayCapital || 0)}</b>
                 <br />
                 <span style={{ fontSize: 11.5, color: '#3b82f6' }}>
-                  প্রতিদিনের আনা টাকা সরাসরি পরিবর্তন করতে পারেন। এটি আজকের ক্যাশে সেট হয়ে যাবে।
+                  এই ক্যাশ বিকাশ ক্যাশআউট ও নতুন মাল কেনার কাজে ব্যবহার হবে। পূর্বের কোনো ডাটা জমিয়ে রাখা হবে না।
                 </span>
               </div>
 
               <div>
-                <label style={{ fontWeight: 'bold' }}>আজকের বাড়ি থেকে আনা টাকার পরিমাণ (৳) *</label>
+                <label style={{ fontWeight: 'bold' }}>আজকে বাড়ি থেকে আনা টাকার পরিমাণ (৳) *</label>
                 <input
                   type="number"
                   placeholder="যেমন: ৩০০০০"
@@ -683,9 +785,271 @@ export default function CashPage() {
                   style={{ flex: 1, fontWeight: 'bold' }}
                   disabled={loading}
                 >
-                  {loading ? 'সংরক্ষণ হচ্ছে...' : '💾 আজকের ক্যাশ আপডেট করুন'}
+                  {loading ? 'সংরক্ষণ হচ্ছে...' : '💾 বাক্স ১ ক্যাশ সংরক্ষণ করুন'}
                 </button>
                 <button type="button" className="btn gray" onClick={() => setShowDailyHomeCashModal(false)}>
+                  বাতিল
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Drawer 2: Sales Opening Change Modal */}
+      {showSalesOpeningModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.5)',
+            display: 'flex',
+            justifyContent: 'center',
+            alignItems: 'center',
+            zIndex: 9999,
+          }}
+        >
+          <div className="card" style={{ width: '480px', maxWidth: '92%', background: '#fff' }}>
+            <div className="flex between align-center mb8">
+              <h3 style={{ margin: 0, color: '#15803d' }}>
+                🪙 বাক্স ২: আগের ভাংতি ক্যাশ সেট/এডিট করুন
+              </h3>
+              <button className="btn sm text gray" onClick={() => setShowSalesOpeningModal(false)}>✕</button>
+            </div>
+
+            <form className="form-grid mt8" onSubmit={handleSaveSalesOpening}>
+              <div style={{ background: '#f0fdf4', padding: '10px 14px', borderRadius: 8, fontSize: 13, color: '#166534' }}>
+                বর্তমান আগের ভাংতি ক্যাশ: <b>{taka(drawer2.openingChange || 0)}</b>
+                <br />
+                <span style={{ fontSize: 11.5, color: '#15803d' }}>
+                  দোকান বন্ধ করার পর ক্যাশবাক্সে যে ভাংতি টাকা থেকে যায়, তা এখানে লিখে রাখুন। এটি আজকের বিক্রির সাথে যোগ হয়ে ক্যাশ ঠিক রাখবে।
+                </span>
+              </div>
+
+              <div>
+                <label style={{ fontWeight: 'bold' }}>আগের ভাংতি টাকার পরিমাণ (৳) *</label>
+                <input
+                  type="number"
+                  placeholder="যেমন: ৫০০ বা ১২৫০"
+                  value={salesOpeningAmount}
+                  onChange={(e) => setSalesOpeningAmount(e.target.value)}
+                  style={{ fontSize: 18, fontWeight: 'bold' }}
+                  required
+                  autoFocus
+                />
+                <div className="flex gap mt4" style={{ flexWrap: 'wrap' }}>
+                  {[200, 500, 1000, 1500, 2000, 3000].map((amt) => (
+                    <button
+                      key={amt}
+                      type="button"
+                      className="btn sm"
+                      style={{ padding: '2px 8px', fontSize: 11, background: '#f1f5f9' }}
+                      onClick={() => setSalesOpeningAmount(String(amt))}
+                    >
+                      ৳{amt.toLocaleString('en-IN')}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label>বিবরণ / নোট</label>
+                <input
+                  value={salesOpeningDesc}
+                  onChange={(e) => setSalesOpeningDesc(e.target.value)}
+                  placeholder="যেমন: কাউন্টার ক্যাশবাক্সে আগের ভাংতি টাকা"
+                />
+              </div>
+
+              <div className="flex gap mt" style={{ marginTop: 8 }}>
+                <button
+                  type="submit"
+                  className="btn green"
+                  style={{ flex: 1, fontWeight: 'bold' }}
+                  disabled={loading}
+                >
+                  {loading ? 'সংরক্ষণ হচ্ছে...' : '💾 আগের ভাংতি ক্যাশ সেভ করুন'}
+                </button>
+                <button type="button" className="btn gray" onClick={() => setShowSalesOpeningModal(false)}>
+                  বাতিল
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Drawer 2: Withdraw Sales Cash Modal */}
+      {showWithdrawSalesModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.5)',
+            display: 'flex',
+            justifyContent: 'center',
+            alignItems: 'center',
+            zIndex: 9999,
+          }}
+        >
+          <div className="card" style={{ width: '480px', maxWidth: '92%', background: '#fff' }}>
+            <div className="flex between align-center mb8">
+              <h3 style={{ margin: 0, color: '#dc2626' }}>
+                📤 বাক্স ২: বিক্রির ক্যাশ বাড়ি নিয়ে যাওয়া / উত্তোলন
+              </h3>
+              <button className="btn sm text gray" onClick={() => setShowWithdrawSalesModal(false)}>✕</button>
+            </div>
+
+            <form className="form-grid mt8" onSubmit={handleSaveWithdrawSales}>
+              <div style={{ background: '#fef2f2', padding: '10px 14px', borderRadius: 8, fontSize: 13, color: '#991b1b' }}>
+                বাক্স ২ তে বর্তমান ক্যাশ আছে: <b>{taka(drawer2.balance || 0)}</b>
+                <br />
+                <span style={{ fontSize: 11.5, color: '#b91c1c' }}>
+                  দোকানের বিক্রি থেকে যত টাকা বাড়ি নিয়ে যাচ্ছেন তা লিখুন। এটি বিক্রির ড্রয়ার থেকে কমে যাবে।
+                </span>
+              </div>
+
+              <div>
+                <label style={{ fontWeight: 'bold' }}>বাড়ি নিয়ে যাওয়া টাকার পরিমাণ (৳) *</label>
+                <input
+                  type="number"
+                  placeholder="যেমন: ৫০০০"
+                  value={withdrawSalesAmount}
+                  onChange={(e) => setWithdrawSalesAmount(e.target.value)}
+                  style={{ fontSize: 18, fontWeight: 'bold' }}
+                  required
+                  autoFocus
+                />
+              </div>
+
+              <div>
+                <label>বিবরণ / নোট</label>
+                <input
+                  value={withdrawSalesDesc}
+                  onChange={(e) => setWithdrawSalesDesc(e.target.value)}
+                  placeholder="যেমন: আজকের বিক্রির টাকা বাড়ি নিয়ে যাওয়া"
+                />
+              </div>
+
+              <div className="flex gap mt" style={{ marginTop: 8 }}>
+                <button
+                  type="submit"
+                  className="btn red"
+                  style={{ flex: 1, fontWeight: 'bold' }}
+                  disabled={loading}
+                >
+                  {loading ? 'সংরক্ষণ হচ্ছে...' : '📤 বাড়ি নেওয়া নিশ্চিত করুন'}
+                </button>
+                <button type="button" className="btn gray" onClick={() => setShowWithdrawSalesModal(false)}>
+                  বাতিল
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Manual In/Out Modal */}
+      {modalType && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.5)',
+            display: 'flex',
+            justifyContent: 'center',
+            alignItems: 'center',
+            zIndex: 9999,
+          }}
+        >
+          <div className="card" style={{ width: '480px', maxWidth: '92%', background: '#fff' }}>
+            <div className="flex between align-center mb8">
+              <h3 style={{ margin: 0 }}>
+                {modalType === 'in' ? '➕ ম্যানুয়াল ক্যাশ জমা' : '➖ ম্যানুয়াল ক্যাশ উত্তোলন'}
+              </h3>
+              <button className="btn sm text gray" onClick={() => setModalType(null)}>✕</button>
+            </div>
+
+            <form className="form-grid mt8" onSubmit={handleAddCashTx}>
+              <div>
+                <label>টাকার পরিমাণ (৳) *</label>
+                <input
+                  type="number"
+                  placeholder="যেমন: ৫০০০০"
+                  value={formAmount}
+                  onChange={(e) => setFormAmount(e.target.value)}
+                  style={{ fontSize: 17, fontWeight: 'bold' }}
+                  required
+                  autoFocus
+                />
+              </div>
+
+              <div>
+                <label>ক্যাটাগরি / উদ্দেশ্য</label>
+                {modalType === 'in' ? (
+                  <select
+                    value={formCategory}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setFormCategory(val);
+                      if (val.includes('ভাংতি')) {
+                        setFormSource('sales_opening_cash');
+                        setFormDesc('দোকানের আগের ভাংতি ক্যাশ');
+                      } else if (val.includes('বাড়ি থেকে আনা')) {
+                        setFormSource('home_capital');
+                        setFormDesc('বিকাশের ক্যাশ আউট ও নতুন মাল কেনার জন্য আনা ক্যাশ');
+                      } else {
+                        setFormSource('manual_in');
+                        setFormDesc('দোকানে সাধারণ ক্যাশ জমা');
+                      }
+                    }}
+                  >
+                    <option value="বাড়ি থেকে আনা (বিকাশ ও মাল কেনা)">🏠 বাড়ি থেকে আনা (বিকাশ ও মাল কেনা - বাক্স ১)</option>
+                    <option value="দোকানের আগের ভাংতি ক্যাশ">🪙 দোকানের আগের ভাংতি ক্যাশ (বাক্স ২)</option>
+                    <option value="দোকানে সাধারণ মূলধন বৃদ্ধি">💼 দোকানে সাধারণ মূলধন বৃদ্ধি</option>
+                    <option value="অন্যান্য ক্যাশ জমা">➕ অন্যান্য ক্যাশ জমা</option>
+                  </select>
+                ) : (
+                  <select
+                    value={formCategory}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setFormCategory(val);
+                      if (val.includes('বাড়ি')) {
+                        setFormSource('withdraw_home');
+                        setFormDesc('বিক্রির ক্যাশ বাড়ি নিয়ে যাওয়া');
+                      } else {
+                        setFormSource('other_out');
+                        setFormDesc('দোকান থেকে ক্যাশ উত্তোলন');
+                      }
+                    }}
+                  >
+                    <option value="বাড়ি ফেরত / লাভ উত্তোলন">🏠 বিক্রির টাকা বাড়ি নিয়ে যাওয়া (বাক্স ২)</option>
+                    <option value="মালিকের ব্যক্তিগত খরচ">👤 মালিকের ব্যক্তিগত খরচ</option>
+                    <option value="অন্যান্য ক্যাশ উত্তোলন">➖ অন্যান্য ক্যাশ উত্তোলন</option>
+                  </select>
+                )}
+              </div>
+
+              <div>
+                <label>বিবরণ (নোট)</label>
+                <input
+                  value={formDesc}
+                  onChange={(e) => setFormDesc(e.target.value)}
+                  placeholder="বিবরণ লিখুন"
+                />
+              </div>
+
+              <div className="flex gap mt" style={{ marginTop: 8 }}>
+                <button
+                  type="submit"
+                  className={`btn ${modalType === 'in' ? 'green' : 'red'}`}
+                  style={{ flex: 1 }}
+                  disabled={loading}
+                >
+                  {loading ? 'সংরক্ষণ হচ্ছে...' : modalType === 'in' ? '➕ ক্যাশ জমা নিশ্চিত করুন' : '➖ ক্যাশ উত্তোলন নিশ্চিত করুন'}
+                </button>
+                <button type="button" className="btn gray" onClick={() => setModalType(null)}>
                   বাতিল
                 </button>
               </div>
@@ -762,4 +1126,3 @@ export default function CashPage() {
     </div>
   );
 }
-

@@ -19,7 +19,10 @@ export async function GET() {
     StockLog.find().lean(),
   ]);
 
-  // Capital from Home (বাড়ি থেকে আনা ক্যাশ - বিকাশ ও মাল তোলার জন্য)
+  // ==========================================
+  // DRAWER 1: বিকাশ ও পাইকারি মাল কেনার ক্যাশ (bKash & Capital Drawer)
+  // নিয়ম: এই ক্যাশ কোনো আগের ডাটা জমিয়ে রাখবে না। প্রতিদিন কত টাকা বাড়ি থেকে আনা হলো তা দিয়ে শুরু হবে।
+  // ==========================================
   const isHomeCapital = (t) =>
     t.type === 'in' &&
     (t.source === 'home_capital' || (t.category && (t.category.includes('বাড়ি') || t.category.includes('মূলধন'))));
@@ -29,47 +32,7 @@ export async function GET() {
     .filter((t) => isHomeCapital(t) && new Date(t.date) >= startOfToday)
     .reduce((a, t) => a + t.amount, 0);
 
-  // Cash Withdrawn to Home (বাড়ি পাঠানো ক্যাশ / লাভ উত্তোলন)
-  const isWithdrawnHome = (t) =>
-    t.type === 'out' &&
-    (t.source === 'withdraw_home' || (t.category && (t.category.includes('বাড়ি') || t.category.includes('উত্তোলন'))));
-
-  const withdrawnToHome = cashTx.filter(isWithdrawnHome).reduce((a, t) => a + t.amount, 0);
-  const todayWithdrawnToHome = cashTx
-    .filter((t) => isWithdrawnHome(t) && new Date(t.date) >= startOfToday)
-    .reduce((a, t) => a + t.amount, 0);
-
-  // Other manual in/out
-  const otherIn = cashTx
-    .filter((t) => t.type === 'in' && !isHomeCapital(t))
-    .reduce((a, t) => a + t.amount, 0);
-  const todayOtherIn = cashTx
-    .filter((t) => t.type === 'in' && !isHomeCapital(t) && new Date(t.date) >= startOfToday)
-    .reduce((a, t) => a + t.amount, 0);
-
-  const otherOut = cashTx
-    .filter((t) => t.type === 'out' && !isWithdrawnHome(t))
-    .reduce((a, t) => a + t.amount, 0);
-  const todayOtherOut = cashTx
-    .filter((t) => t.type === 'out' && !isWithdrawnHome(t) && new Date(t.date) >= startOfToday)
-    .reduce((a, t) => a + t.amount, 0);
-
-  // Cash from Sales (বিক্রি থেকে নগদ)
-  const salesCash = sales
-    .filter((s) => s.paymentMethod === 'cash' || s.paymentMethod === 'both')
-    .reduce((a, s) => a + (s.paidAmount || 0), 0);
-
-  const todaySalesCash = sales
-    .filter((s) => (s.paymentMethod === 'cash' || s.paymentMethod === 'both') && new Date(s.date) >= startOfToday)
-    .reduce((a, s) => a + (s.paidAmount || 0), 0);
-
-  // Recharge Cash In (মোবাইল রিচার্জে কাস্টমার থেকে নগদ ক্যাশ গ্রহণ)
-  const rechargeCash = recharges.reduce((a, r) => a + (r.amount || 0), 0);
-  const todayRechargeCash = recharges
-    .filter((r) => new Date(r.date) >= startOfToday)
-    .reduce((a, r) => a + (r.amount || 0), 0);
-
-  // bKash Cash In Received (কাস্টমার থেকে নগদ ক্যাশ গ্রহণ - ক্যাশইন / সেন্ডমানি বা নিজের সিম ক্যাশআউট বা B2B ক্যাশ নেওয়া)
+  // bKash Cash In Received (কাস্টমার থেকে নগদ ক্যাশ গ্রহণ)
   const bkashCashIn = bkash
     .filter((t) => ['cust_cashin', 'agent_cashin', 'self_cashout', 'balance_out', 'b2b_cash_in'].includes(t.type))
     .reduce((a, t) => a + (typeof t.cashAmount === 'number' ? t.cashAmount : (t.cashAmount || t.amount)), 0);
@@ -78,7 +41,7 @@ export async function GET() {
     .filter((t) => ['cust_cashin', 'agent_cashin', 'self_cashout', 'balance_out', 'b2b_cash_in'].includes(t.type) && new Date(t.date) >= startOfToday)
     .reduce((a, t) => a + (typeof t.cashAmount === 'number' ? t.cashAmount : (t.cashAmount || t.amount)), 0);
 
-  // bKash Cash Out Given (কাস্টমারকে নগদ ক্যাশ প্রদান - ক্যাশআউট বা B2B ক্যাশ দেওয়া)
+  // bKash Cash Out Given (কাস্টমারকে নগদ ক্যাশ প্রদান)
   const bkashCashOut = bkash
     .filter((t) => ['cust_cashout', 'agent_cashout', 'balance_in', 'b2b_cash_out'].includes(t.type))
     .reduce((a, t) => a + (typeof t.cashAmount === 'number' ? t.cashAmount : (t.cashAmount || (t.amount - (t.profit || 0)))), 0);
@@ -96,14 +59,43 @@ export async function GET() {
     .filter((t) => t.type === 'bundle_expense' && t.paymentSource === 'cash' && new Date(t.date) >= startOfToday)
     .reduce((a, t) => a + t.amount, 0);
 
-  // Stock / Goods Purchases Cash (নতুন মাল কেনার নগদ খরচ - পূর্বের/আগের স্টকে ক্যাশ কমবে না)
+  // Stock Purchases Cash (নতুন পাইকারি মাল কেনার নগদ খরচ - আগের স্টকে কমবে না)
   const isCashStock = (l) => !l.isExistingStock && l.paidFromCash !== false && l.source !== 'existing_stock';
   const stockPurchaseCash = stockLogs.filter(isCashStock).reduce((a, l) => a + (l.qtyAdded * l.buyPrice), 0);
   const todayStockPurchaseCash = stockLogs
     .filter((l) => isCashStock(l) && new Date(l.date) >= startOfToday)
     .reduce((a, l) => a + (l.qtyAdded * l.buyPrice), 0);
 
-  // Daily shop expenses in cash (দোকানের নগদ খরচ)
+  // Drawer 1 Balance:
+  // Starts fresh with today's home capital:
+  const drawer1Balance = todayCapitalFromHome + todayBkashCashIn - todayBkashCashOut - todayStockPurchaseCash - todayBundleCashOut;
+
+
+  // ==========================================
+  // DRAWER 2: দোকান বিক্রি ও ভাংতি ক্যাশ (Sales & Counter Drawer)
+  // নিয়ম: পণ্য বিক্রি ও রিচার্জের টাকা। আগের দিনের ভাংতি টাকা থেকে শুরু হয়।
+  // ==========================================
+  // আগের ভাংতি ক্যাশ (Opening Change in sales drawer)
+  const todayOpeningTx = cashTx.find((t) => t.source === 'sales_opening_cash' && new Date(t.date) >= startOfToday);
+  const latestOpeningTx = cashTx.find((t) => t.source === 'sales_opening_cash');
+  const openingSalesChange = todayOpeningTx ? todayOpeningTx.amount : (latestOpeningTx ? latestOpeningTx.amount : 0);
+
+  // Cash from Sales (পণ্য বিক্রি থেকে নগদ জমা)
+  const salesCash = sales
+    .filter((s) => s.paymentMethod === 'cash' || s.paymentMethod === 'both')
+    .reduce((a, s) => a + (s.paidAmount || 0), 0);
+
+  const todaySalesCash = sales
+    .filter((s) => (s.paymentMethod === 'cash' || s.paymentMethod === 'both') && new Date(s.date) >= startOfToday)
+    .reduce((a, s) => a + (s.paidAmount || 0), 0);
+
+  // Recharge Cash In (মোবাইল রিচার্জে কাস্টমার থেকে নগদ ক্যাশ গ্রহণ)
+  const rechargeCash = recharges.reduce((a, r) => a + (r.amount || 0), 0);
+  const todayRechargeCash = recharges
+    .filter((r) => new Date(r.date) >= startOfToday)
+    .reduce((a, r) => a + (r.amount || 0), 0);
+
+  // Daily shop expenses in cash (দোকানের সাধারণ নগদ খরচ)
   const expensesCash = expenses
     .filter((e) => e.paymentMethod === 'cash')
     .reduce((a, e) => a + e.amount, 0);
@@ -112,21 +104,75 @@ export async function GET() {
     .filter((e) => e.paymentMethod === 'cash' && new Date(e.date) >= startOfToday)
     .reduce((a, e) => a + e.amount, 0);
 
-  // Totals
-  const totalCashIn = capitalFromHome + otherIn + salesCash + rechargeCash + bkashCashIn;
+  // Cash Withdrawn to Home from Sales (বিক্রির টাকা বাড়ি পাঠানো / উত্তোলন)
+  const isWithdrawnHome = (t) =>
+    t.type === 'out' &&
+    (t.source === 'withdraw_home' || t.source === 'withdraw_sales' || (t.category && (t.category.includes('বাড়ি') || t.category.includes('উত্তোলন'))));
+
+  const withdrawnToHome = cashTx.filter(isWithdrawnHome).reduce((a, t) => a + t.amount, 0);
+  const todayWithdrawnToHome = cashTx
+    .filter((t) => isWithdrawnHome(t) && new Date(t.date) >= startOfToday)
+    .reduce((a, t) => a + t.amount, 0);
+
+  // Other manual in/out
+  const otherIn = cashTx
+    .filter((t) => t.type === 'in' && !isHomeCapital(t) && t.source !== 'sales_opening_cash')
+    .reduce((a, t) => a + t.amount, 0);
+  const todayOtherIn = cashTx
+    .filter((t) => t.type === 'in' && !isHomeCapital(t) && t.source !== 'sales_opening_cash' && new Date(t.date) >= startOfToday)
+    .reduce((a, t) => a + t.amount, 0);
+
+  const otherOut = cashTx
+    .filter((t) => t.type === 'out' && !isWithdrawnHome(t))
+    .reduce((a, t) => a + t.amount, 0);
+  const todayOtherOut = cashTx
+    .filter((t) => t.type === 'out' && !isWithdrawnHome(t) && new Date(t.date) >= startOfToday)
+    .reduce((a, t) => a + t.amount, 0);
+
+  // Drawer 2 Balance:
+  const drawer2Balance = openingSalesChange + todaySalesCash + todayRechargeCash + todayOtherIn - todayExpensesCash - todayWithdrawnToHome - todayOtherOut;
+
+  // Total cash in hand across both drawers:
+  const totalCashInHand = drawer1Balance + drawer2Balance;
+
+  // All-time historical stats for reference
+  const totalCashIn = capitalFromHome + otherIn + salesCash + rechargeCash + bkashCashIn + openingSalesChange;
   const totalCashOut = withdrawnToHome + otherOut + bkashCashOut + bundleCashOut + stockPurchaseCash + expensesCash;
-  const cashInHand = totalCashIn - totalCashOut;
 
   // Today totals
-  const todayCashIn = todayCapitalFromHome + todayOtherIn + todaySalesCash + todayRechargeCash + todayBkashCashIn;
-  const todayCashOut = todayWithdrawnToHome + todayOtherOut + todayBkashCashOut + todayBundleCashOut + todayStockPurchaseCash + todayExpensesCash;
+  const todayCashIn = todayCapitalFromHome + todaySalesCash + todayRechargeCash + todayBkashCashIn + todayOtherIn;
+  const todayCashOut = todayBkashCashOut + todayBundleCashOut + todayStockPurchaseCash + todayExpensesCash + todayWithdrawnToHome + todayOtherOut;
   const todayNetCashFlow = todayCashIn - todayCashOut;
 
   return NextResponse.json({
+    drawer1: {
+      name: 'বিকাশ ও মাল কেনার ক্যাশ',
+      todayCapital: todayCapitalFromHome,
+      bkashCashIn: todayBkashCashIn,
+      bkashCashOut: todayBkashCashOut,
+      stockPurchases: todayStockPurchaseCash,
+      bundlePurchases: todayBundleCashOut,
+      balance: drawer1Balance,
+    },
+    drawer2: {
+      name: 'দোকান বিক্রি ও ভাংতি ক্যাশ',
+      openingChange: openingSalesChange,
+      todaySalesCash: todaySalesCash,
+      todayRechargeCash: todayRechargeCash,
+      todayExpensesCash: todayExpensesCash,
+      todayWithdrawnHome: todayWithdrawnToHome,
+      todayOtherIn,
+      todayOtherOut,
+      balance: drawer2Balance,
+    },
+    cashInHand: totalCashInHand,
     transactions: cashTx,
     summary: {
-      cashInHand,
+      cashInHand: totalCashInHand,
+      drawer1Balance,
+      drawer2Balance,
       capitalFromHome,
+      openingSalesChange,
       withdrawnToHome,
       salesCash,
       rechargeCash,
@@ -140,6 +186,7 @@ export async function GET() {
     },
     today: {
       todayCapitalFromHome,
+      openingSalesChange,
       todayWithdrawnToHome,
       todaySalesCash,
       todayRechargeCash,
@@ -151,6 +198,8 @@ export async function GET() {
       todayCashIn,
       todayCashOut,
       todayNetCashFlow,
+      drawer1Balance,
+      drawer2Balance,
     },
   });
 }
@@ -187,14 +236,13 @@ export async function PUT(req) {
   const now = new Date();
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 
-  // Action: set_daily_home_capital (sets today's home cash directly)
+  // Action: set_daily_home_capital (sets today's home cash directly for Drawer 1)
   if (action === 'set_daily_home_capital') {
     const amt = Number(amount);
     if (isNaN(amt) || amt < 0) {
       return NextResponse.json({ error: 'সঠিক টাকার পরিমাণ দিন' }, { status: 400 });
     }
 
-    // Find any home_capital transaction from today
     const todayHomeTx = await CashTransaction.findOne({
       type: 'in',
       source: 'home_capital',
@@ -217,6 +265,54 @@ export async function PUT(req) {
       });
       return NextResponse.json({ transaction: newTx, created: true });
     }
+  }
+
+  // Action: set_sales_opening_cash (sets Drawer 2 opening change / previous remaining cash)
+  if (action === 'set_sales_opening_cash') {
+    const amt = Number(amount);
+    if (isNaN(amt) || amt < 0) {
+      return NextResponse.json({ error: 'সঠিক টাকার পরিমাণ দিন' }, { status: 400 });
+    }
+
+    const todayOpeningTx = await CashTransaction.findOne({
+      source: 'sales_opening_cash',
+      date: { $gte: startOfToday },
+    });
+
+    if (todayOpeningTx) {
+      todayOpeningTx.amount = amt;
+      if (description !== undefined) todayOpeningTx.description = description.trim();
+      await todayOpeningTx.save();
+      return NextResponse.json({ transaction: todayOpeningTx, updated: true });
+    } else {
+      const newTx = await CashTransaction.create({
+        type: 'in',
+        source: 'sales_opening_cash',
+        category: 'দোকানের আগের ভাংতি ক্যাশ',
+        amount: amt,
+        description: description?.trim() || 'কাউন্টার ড্রয়ারে আগের ভাংতি ক্যাশ',
+        date: new Date(),
+      });
+      return NextResponse.json({ transaction: newTx, created: true });
+    }
+  }
+
+  // Action: withdraw_sales_cash (records sales cash taken home)
+  if (action === 'withdraw_sales_cash') {
+    const amt = Number(amount);
+    if (isNaN(amt) || amt <= 0) {
+      return NextResponse.json({ error: 'সঠিক টাকার পরিমাণ দিন' }, { status: 400 });
+    }
+
+    const newTx = await CashTransaction.create({
+      type: 'out',
+      source: 'withdraw_home',
+      category: 'দোকানের বিক্রি থেকে বাড়ি নেওয়া',
+      amount: amt,
+      description: description?.trim() || 'আজকের বিক্রির ক্যাশ বাড়ি নেওয়া',
+      date: new Date(),
+    });
+    return NextResponse.json({ transaction: newTx, created: true });
   }
 
   if (!id) {
@@ -250,4 +346,3 @@ export async function DELETE(req) {
   await CashTransaction.findByIdAndDelete(id);
   return NextResponse.json({ ok: true });
 }
-

@@ -95,46 +95,53 @@ export async function GET() {
   const bakiOwe = bakiAll.filter((b) => b.amount > 0).reduce((a, b) => a + b.amount, 0); // পাওনা
   const bakiGiven = bakiAll.filter((b) => b.amount < 0).reduce((a, b) => a - b.amount, 0); // আমাদের দেনা
 
-  // Cash In Hand & Capital from Home calculation
+  // Two Cash Drawers calculation
   const cashTx = await CashTransaction.find().lean();
   const isHomeCapital = (t) =>
     t.type === 'in' &&
     (t.source === 'home_capital' || (t.category && (t.category.includes('বাড়ি') || t.category.includes('মূলধন'))));
 
   const capitalFromHome = cashTx.filter(isHomeCapital).reduce((a, t) => a + t.amount, 0);
-  const isWithdrawnHome = (t) =>
-    t.type === 'out' &&
-    (t.source === 'withdraw_home' || (t.category && (t.category.includes('বাড়ি') || t.category.includes('উত্তোলন'))));
-
-  const withdrawnToHome = cashTx.filter(isWithdrawnHome).reduce((a, t) => a + t.amount, 0);
-  const otherCashIn = cashTx
-    .filter((t) => t.type === 'in' && !isHomeCapital(t))
-    .reduce((a, t) => a + t.amount, 0);
-  const otherCashOut = cashTx
-    .filter((t) => t.type === 'out' && !isWithdrawnHome(t))
+  const todayCapitalFromHome = cashTx
+    .filter((t) => isHomeCapital(t) && new Date(t.date) >= startOfToday)
     .reduce((a, t) => a + t.amount, 0);
 
-  const salesCash = salesAll
+  // Drawer 1: bKash & Wholesale Purchases Cash (Starts fresh with today's home capital)
+  const todayBkashCashIn = bkashAll
+    .filter((t) => ['cust_cashin', 'agent_cashin', 'self_cashout', 'balance_out', 'b2b_cash_in'].includes(t.type) && new Date(t.date) >= startOfToday)
+    .reduce((a, t) => a + (typeof t.cashAmount === 'number' ? t.cashAmount : (t.cashAmount || t.amount)), 0);
+
+  const todayBkashCashOut = bkashAll
+    .filter((t) => ['cust_cashout', 'agent_cashout', 'balance_in', 'b2b_cash_out'].includes(t.type) && new Date(t.date) >= startOfToday)
+    .reduce((a, t) => a + (typeof t.cashAmount === 'number' ? t.cashAmount : (t.cashAmount || (t.amount - (t.profit || 0)))), 0);
+
+  const todayBundleCashOut = bkashAll
+    .filter((t) => t.type === 'bundle_expense' && t.paymentSource === 'cash' && new Date(t.date) >= startOfToday)
+    .reduce((a, t) => a + t.amount, 0);
+
+  const drawer1Balance = todayCapitalFromHome + todayBkashCashIn - todayBkashCashOut - todayStockAdded - todayBundleCashOut;
+
+  // Drawer 2: Sales & Counter Drawer (Starts from opening change)
+  const todayOpeningTx = cashTx.find((t) => t.source === 'sales_opening_cash' && new Date(t.date) >= startOfToday);
+  const latestOpeningTx = cashTx.find((t) => t.source === 'sales_opening_cash');
+  const openingSalesChange = todayOpeningTx ? todayOpeningTx.amount : (latestOpeningTx ? latestOpeningTx.amount : 0);
+
+  const todaySalesCash = todaySales
     .filter((s) => s.paymentMethod === 'cash' || s.paymentMethod === 'both')
     .reduce((a, s) => a + (s.paidAmount || 0), 0);
-  const rechargeCash = rechargesAll.reduce((a, r) => a + (r.amount || 0), 0);
-  const bkashCashIn = bkashAll
-    .filter((t) => ['cust_cashin', 'agent_cashin', 'self_cashout', 'balance_out', 'b2b_cash_in'].includes(t.type))
-    .reduce((a, t) => a + (typeof t.cashAmount === 'number' ? t.cashAmount : (t.cashAmount || t.amount)), 0);
-  const bkashCashOut = bkashAll
-    .filter((t) => ['cust_cashout', 'agent_cashout', 'balance_in', 'b2b_cash_out'].includes(t.type))
-    .reduce((a, t) => a + (typeof t.cashAmount === 'number' ? t.cashAmount : (t.cashAmount || (t.amount - (t.profit || 0)))), 0);
-  const bundleCashOut = bkashAll
-    .filter((t) => t.type === 'bundle_expense' && t.paymentSource === 'cash')
-    .reduce((a, t) => a + t.amount, 0);
-  const stockPurchaseCash = stockLogs.filter(isCashStock).reduce((a, l) => a + (l.qtyAdded * l.buyPrice), 0);
-  const expensesCash = expenses
-    .filter((e) => e.paymentMethod === 'cash')
-    .reduce((a, e) => a + e.amount, 0);
 
-  const totalCashIn = capitalFromHome + otherCashIn + salesCash + rechargeCash + bkashCashIn;
-  const totalCashOut = withdrawnToHome + otherCashOut + bkashCashOut + bundleCashOut + stockPurchaseCash + expensesCash;
-  const cashInHand = totalCashIn - totalCashOut;
+  const todayRechargeCash = todayRecharges.reduce((a, r) => a + (r.amount || 0), 0);
+
+  const isWithdrawnHome = (t) =>
+    t.type === 'out' &&
+    (t.source === 'withdraw_home' || t.source === 'withdraw_sales' || (t.category && (t.category.includes('বাড়ি') || t.category.includes('উত্তোলন'))));
+
+  const todayWithdrawnToHome = cashTx
+    .filter((t) => isWithdrawnHome(t) && new Date(t.date) >= startOfToday)
+    .reduce((a, t) => a + t.amount, 0);
+
+  const drawer2Balance = openingSalesChange + todaySalesCash + todayRechargeCash - todayExpensesAmt - todayWithdrawnToHome;
+  const cashInHand = drawer1Balance + drawer2Balance;
 
   // bKash B2B Partner Due
   const b2bTxns = await BkashB2BTransaction.find().lean();
@@ -164,7 +171,11 @@ export async function GET() {
     todayProfit,
     totalProfit,
     cashInHand,
+    drawer1Balance,
+    drawer2Balance,
+    todayCapitalFromHome,
     capitalFromHome,
+    openingSalesChange,
     b2bCurrentDue,
   });
 }
