@@ -37,7 +37,7 @@ export default function DashboardPage() {
                 {taka(stats.todayProfit)}
               </div>
               <div className="muted" style={{ fontSize: 11.5, marginTop: 4 }}>
-                পণ্য + রিচার্জ + বিকাশ লাভ − খরচ
+                পণ্য + রিচার্জ + বিকাশ + B2B লাভ − খরচ
               </div>
             </div>
             <div className="card" style={{ borderLeft: '4px solid #22c55e' }}>
@@ -115,6 +115,9 @@ export default function DashboardPage() {
                   <Link href="/admin/bkash-b2b" className="blue" style={{ fontSize: 11 }}>পার্টনার লেজার →</Link>
                 </div>
                 <div className={`value ${(stats.b2bCurrentDue || 0) >= 0 ? 'green' : 'red'}`}>{taka(stats.b2bCurrentDue || 0)}</div>
+                <div className="muted" style={{ fontSize: 11.5, marginTop: 4 }}>
+                  আজকের B2B লাভ: <b className={(stats.todayB2BProfit || 0) >= 0 ? 'green' : 'red'}>{(stats.todayB2BProfit || 0) >= 0 ? '+' : ''}{taka(stats.todayB2BProfit || 0)}</b>
+                </div>
               </div>
               <div className="card">
                 <div className="label">বর্তমান মোট স্টক মূল্য</div>

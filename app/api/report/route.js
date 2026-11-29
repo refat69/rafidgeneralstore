@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { connectDB } from '@/lib/db';
-import { Product, Sale, Bkash, Expense, Recharge } from '@/lib/models';
+import { Product, Sale, Bkash, Expense, Recharge, BkashB2BTransaction } from '@/lib/models';
 import { getSessionUserId } from '@/lib/auth';
 
 export async function GET() {
@@ -12,6 +12,7 @@ export async function GET() {
   const expenses = await Expense.find().lean();
   const bkash = await Bkash.find().lean();
   const recharges = await Recharge.find().lean();
+  const b2bTxns = await BkashB2BTransaction.find().lean();
 
   const productSales = sales.reduce((a, s) => a + s.totalAmount, 0);
   const rechargeSales = recharges.reduce((a, r) => a + (r.amount || 0), 0);
@@ -22,6 +23,12 @@ export async function GET() {
   const bkashProfit = bkash.reduce((a, t) => a + (t.profit || 0), 0);
   const rechargeProfit = recharges.reduce((a, r) => a + (r.commission || 0), 0);
 
+  // B2B Partner Profit (দৈনিক চার্জ + বিকাশ পাঠানো লাভ - টাকা তোলার ভাড়া খরচ)
+  const b2bDailyCharge = b2bTxns.filter((t) => t.type === 'expense').reduce((a, t) => a + (t.amount || 0), 0);
+  const b2bSendProfit = b2bTxns.filter((t) => t.type === 'sent').reduce((a, t) => a + (t.profit || 0), 0);
+  const b2bWithdrawCost = b2bTxns.reduce((a, t) => a + (t.withdrawCost || 0), 0);
+  const b2bProfit = (b2bDailyCharge + b2bSendProfit) - b2bWithdrawCost;
+
   // COGS from sale items
   let cogs = 0;
   for (const s of sales) {
@@ -31,7 +38,7 @@ export async function GET() {
     }
   }
   const grossProfit = productSales - cogs;
-  const netProfit = grossProfit + bkashProfit + rechargeProfit - totalExpense;
+  const netProfit = grossProfit + bkashProfit + rechargeProfit + b2bProfit - totalExpense;
 
   // Last 14 days sales trend (পণ্য বিক্রি + রিচার্জ)
   const map = {};
@@ -84,6 +91,10 @@ export async function GET() {
     grossProfit,
     bkashProfit,
     rechargeProfit,
+    b2bProfit,
+    b2bDailyCharge,
+    b2bSendProfit,
+    b2bWithdrawCost,
     netProfit,
     trend: days,
     topProducts,

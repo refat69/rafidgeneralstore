@@ -67,6 +67,18 @@ export async function GET(req) {
   const totalReceivedAll = allTxns.filter((t) => t.type === 'received').reduce((a, t) => a + (t.amount || 0), 0);
   const totalDueAll = totalOpeningAll + totalSentAll + totalExpenseAll - totalReceivedAll;
 
+  // B2B Profits and Withdraw Costs
+  const totalB2BDailyCharge = allTxns.filter((t) => t.type === 'expense').reduce((a, t) => a + (t.amount || 0), 0);
+  const totalB2BSendProfit = allTxns.filter((t) => t.type === 'sent').reduce((a, t) => a + (t.profit || 0), 0);
+  const totalWithdrawCost = allTxns.reduce((a, t) => a + (t.withdrawCost || 0), 0);
+  const totalB2BNetProfit = totalB2BDailyCharge + totalB2BSendProfit - totalWithdrawCost;
+
+  const todayTxnsAll = allTxns.filter((t) => new Date(t.date) >= startOfToday);
+  const todayB2BDailyCharge = todayTxnsAll.filter((t) => t.type === 'expense').reduce((a, t) => a + (t.amount || 0), 0);
+  const todayB2BSendProfit = todayTxnsAll.filter((t) => t.type === 'sent').reduce((a, t) => a + (t.profit || 0), 0);
+  const todayWithdrawCost = todayTxnsAll.reduce((a, t) => a + (t.withdrawCost || 0), 0);
+  const todayB2BNetProfit = todayB2BDailyCharge + todayB2BSendProfit - todayWithdrawCost;
+
   return NextResponse.json({
     partners: enrichedPartners,
     transactions: filteredTxns,
@@ -77,6 +89,14 @@ export async function GET(req) {
       totalExpense: totalExpenseAll,
       totalReceived: totalReceivedAll,
       totalDue: totalDueAll,
+      totalB2BDailyCharge,
+      totalB2BSendProfit,
+      totalWithdrawCost,
+      totalB2BNetProfit,
+      todayB2BDailyCharge,
+      todayB2BSendProfit,
+      todayWithdrawCost,
+      todayB2BNetProfit,
       partnerCount: partners.length,
       txCount: allTxns.length,
     },
@@ -158,6 +178,9 @@ export async function POST(req) {
       paymentMethod = 'bank',
       trxId = '',
       note = '',
+      profit = 0,
+      withdrawCost = 0,
+      costPerThousand = 2,
       date,
     } = body;
 
@@ -248,6 +271,9 @@ export async function POST(req) {
       bankAccount: bankAccount ? bankAccount.trim() : '',
       paymentMethod,
       trxId: trxId ? trxId.trim() : '',
+      profit: Number(profit) || 0,
+      withdrawCost: Number(withdrawCost) || 0,
+      costPerThousand: Number(costPerThousand) || 2,
       note: note ? note.trim() : (type === 'expense' ? 'দৈনিক খরচ বাবদ পাওনা' : ''),
       balanceAfter,
       ref: linkedBkashTxId,

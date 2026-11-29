@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { connectDB } from '@/lib/db';
-import { Product, Sale, Bkash, Expense, Recharge, StockLog } from '@/lib/models';
+import { Product, Sale, Bkash, Expense, Recharge, StockLog, BkashB2BTransaction } from '@/lib/models';
 import { getSessionUserId } from '@/lib/auth';
 
 const BN_MONTHS = [
@@ -40,13 +40,14 @@ export async function GET(req) {
   const endOfMonth = new Date(year, monthNumber - 1, daysInMonth, 23, 59, 59, 999);
 
   // Fetch all transactions in that month in parallel
-  const [products, sales, expenses, bkash, recharges, stockLogs] = await Promise.all([
+  const [products, sales, expenses, bkash, recharges, stockLogs, b2bTxns] = await Promise.all([
     Product.find().lean(),
     Sale.find({ date: { $gte: startOfMonth, $lte: endOfMonth } }).sort({ date: 1 }).lean(),
     Expense.find({ date: { $gte: startOfMonth, $lte: endOfMonth } }).sort({ date: 1 }).lean(),
     Bkash.find({ date: { $gte: startOfMonth, $lte: endOfMonth } }).sort({ date: 1 }).lean(),
     Recharge.find({ date: { $gte: startOfMonth, $lte: endOfMonth } }).sort({ date: 1 }).lean(),
     StockLog.find({ date: { $gte: startOfMonth, $lte: endOfMonth } }).sort({ date: 1 }).lean(),
+    BkashB2BTransaction.find({ date: { $gte: startOfMonth, $lte: endOfMonth } }).sort({ date: 1 }).lean(),
   ]);
 
   // Map products for fast buyPrice lookup
@@ -65,6 +66,10 @@ export async function GET(req) {
   let monthlySalesProfit = 0;
   let monthlyRechargeProfit = 0;
   let monthlyBkashProfit = 0;
+  let monthlyB2BProfit = 0;
+  let monthlyB2BDailyCharge = 0;
+  let monthlyB2BSendProfit = 0;
+  let monthlyB2BWithdrawCost = 0;
   let monthlyExpenses = 0;
   let monthlyStockPurchases = 0;
 
@@ -106,6 +111,11 @@ export async function GET(req) {
       return dt >= dayStart && dt <= dayEnd && isCashStock(l);
     });
 
+    const dayB2BList = b2bTxns.filter((t) => {
+      const dt = new Date(t.date);
+      return dt >= dayStart && dt <= dayEnd;
+    });
+
     // 1. Sales & Gross Profit
     let dayProdSales = 0;
     let daySalesProfit = 0;
@@ -130,15 +140,21 @@ export async function GET(req) {
     // 3. Bkash
     const dayBkashProf = dayBkashList.reduce((a, t) => a + (t.profit || 0), 0);
 
-    // 4. Expense
+    // 4. B2B Partner Profit: (দৈনিক চার্জ + বিকাশ পাঠানো লাভ) - টাকা তোলার ভাড়া খরচ
+    const dayB2BDailyCharge = dayB2BList.filter((t) => t.type === 'expense').reduce((a, t) => a + (t.amount || 0), 0);
+    const dayB2BSendProfit = dayB2BList.filter((t) => t.type === 'sent').reduce((a, t) => a + (t.profit || 0), 0);
+    const dayB2BWithdrawCost = dayB2BList.reduce((a, t) => a + (t.withdrawCost || 0), 0);
+    const dayB2BProf = (dayB2BDailyCharge + dayB2BSendProfit) - dayB2BWithdrawCost;
+
+    // 5. Expense
     const dayExpAmt = dayExpensesList.reduce((a, e) => a + (e.amount || 0), 0);
 
-    // 5. Stock Purchases
+    // 6. Stock Purchases
     const dayStockAmt = dayStockList.reduce((a, l) => a + ((l.qtyAdded || 0) * (l.buyPrice || 0)), 0);
 
     // Totals for day
     const dayTotSales = dayProdSales + dayRechargeAmt;
-    const dayNetProfit = daySalesProfit + dayRechargeCom + dayBkashProf - dayExpAmt;
+    const dayNetProfit = daySalesProfit + dayRechargeCom + dayBkashProf + dayB2BProf - dayExpAmt;
 
     // Accumulate to month
     monthlyProductSales += dayProdSales;
@@ -146,6 +162,10 @@ export async function GET(req) {
     monthlySalesProfit += daySalesProfit;
     monthlyRechargeProfit += dayRechargeCom;
     monthlyBkashProfit += dayBkashProf;
+    monthlyB2BProfit += dayB2BProf;
+    monthlyB2BDailyCharge += dayB2BDailyCharge;
+    monthlyB2BSendProfit += dayB2BSendProfit;
+    monthlyB2BWithdrawCost += dayB2BWithdrawCost;
     monthlyExpenses += dayExpAmt;
     monthlyStockPurchases += dayStockAmt;
 
@@ -161,16 +181,19 @@ export async function GET(req) {
       salesProfit: daySalesProfit,
       rechargeProfit: dayRechargeCom,
       bkashProfit: dayBkashProf,
+      b2bProfit: dayB2BProf,
+      b2bWithdrawCost: dayB2BWithdrawCost,
+      b2bDailyCharge: dayB2BDailyCharge,
       expenses: dayExpAmt,
       stockPurchases: dayStockAmt,
       netProfit: dayNetProfit,
       salesCount: daySales.length,
-      hasActivity: dayTotSales > 0 || dayExpAmt > 0 || dayStockAmt > 0 || dayBkashProf > 0,
+      hasActivity: dayTotSales > 0 || dayExpAmt > 0 || dayStockAmt > 0 || dayBkashProf > 0 || dayB2BProf !== 0 || dayB2BWithdrawCost > 0,
     });
   }
 
   const monthlyTotalSales = monthlyProductSales + monthlyRechargeSales;
-  const monthlyNetProfit = monthlySalesProfit + monthlyRechargeProfit + monthlyBkashProfit - monthlyExpenses;
+  const monthlyNetProfit = monthlySalesProfit + monthlyRechargeProfit + monthlyBkashProfit + monthlyB2BProfit - monthlyExpenses;
 
   // Generate list of months (past 12 months)
   const availableMonths = [];
@@ -197,12 +220,17 @@ export async function GET(req) {
       monthlySalesProfit,
       monthlyRechargeProfit,
       monthlyBkashProfit,
+      monthlyB2BProfit,
+      monthlyB2BDailyCharge,
+      monthlyB2BSendProfit,
+      monthlyB2BWithdrawCost,
       monthlyExpenses,
       monthlyStockPurchases,
       monthlyNetProfit,
       totalSalesCount: sales.length,
       totalRechargeCount: recharges.length,
       totalExpenseCount: expenses.length,
+      totalB2BCount: b2bTxns.length,
     },
     days,
   });

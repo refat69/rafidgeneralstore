@@ -20,7 +20,7 @@ export default function TodayTransactionsPage() {
 
   if (!data) return <div className="empty mt">আজকের লেনদেন লোড হচ্ছে...</div>;
 
-  const { sales, bkash, expenses, recharges, stockLogs = [], cashTransactions = [] } = data;
+  const { sales, bkash, expenses, recharges, stockLogs = [], cashTransactions = [], b2bTransactions = [] } = data;
 
   // Calculators
   const todayProductSalesAmt = sales.reduce((a, s) => a + s.totalAmount, 0);
@@ -42,6 +42,12 @@ export default function TodayTransactionsPage() {
 
   const todayBkashProfit = bkash.reduce((a, t) => a + (t.profit || 0), 0);
 
+  // bKash B2B Partner Profit: (দৈনিক খরচ ধরা + বিকাশ পাঠানো লাভ) - টাকা তোলার ভাড়া খরচ
+  const todayB2BDailyCharge = b2bTransactions.filter((t) => t.type === 'expense').reduce((a, t) => a + (t.amount || 0), 0);
+  const todayB2BSendProfit = b2bTransactions.filter((t) => t.type === 'sent').reduce((a, t) => a + (t.profit || 0), 0);
+  const todayB2BWithdrawCost = b2bTransactions.reduce((a, t) => a + (t.withdrawCost || 0), 0);
+  const todayB2BProfit = (todayB2BDailyCharge + todayB2BSendProfit) - todayB2BWithdrawCost;
+
   const todayExpensesAmt = expenses.reduce((a, e) => a + e.amount, 0);
 
   // Today's Purchases total (আগের স্টক ক্যাশ থেকে বাদ যাবে না)
@@ -57,8 +63,8 @@ export default function TodayTransactionsPage() {
     .filter((c) => c.type === 'out' && (c.source === 'withdraw_home' || (c.category && (c.category.includes('বাড়ি') || c.category.includes('উত্তোলন')))))
     .reduce((a, c) => a + c.amount, 0);
 
-  // Total Net Profit today
-  const todayNetProfit = todaySalesProfit + todayRechargeProfit + todayBkashProfit - todayExpensesAmt;
+  // Total Net Profit today (মূল লাভ)
+  const todayNetProfit = todaySalesProfit + todayRechargeProfit + todayBkashProfit + todayB2BProfit - todayExpensesAmt;
 
   return (
     <div>

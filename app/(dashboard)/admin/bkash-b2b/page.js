@@ -19,6 +19,10 @@ export default function BkashB2BPage() {
   // --- Form: Send bKash (বিকাশ পাঠালাম) ---
   const [sendPartnerId, setSendPartnerId] = useState('');
   const [sendAmount, setSendAmount] = useState('');
+  const [sendProfit, setSendProfit] = useState('');
+  const [sendWithdrawCost, setSendWithdrawCost] = useState('');
+  const [hasWithdrawCost, setHasWithdrawCost] = useState(true);
+  const [costRatePerThousand, setCostRatePerThousand] = useState(2);
   const [sendTargetNumber, setSendTargetNumber] = useState('');
   const [sendOurAccountId, setSendOurAccountId] = useState('');
   const [sendTrxId, setSendTrxId] = useState('');
@@ -94,11 +98,42 @@ export default function BkashB2BPage() {
     const p = data?.partners?.find((x) => x._id === targetId);
     setSendTargetNumber(p?.bkashNumbers?.[0] || '');
     setSendAmount('');
+    setSendProfit('');
+    setSendWithdrawCost('');
+    setHasWithdrawCost(true);
+    setCostRatePerThousand(2);
     setSendOurAccountId(data?.accounts?.[0]?._id || '');
     setSendTrxId('');
     setSendNote('');
     setSendDate(new Date().toISOString().slice(0, 16));
     setActiveModal('send');
+  }
+
+  function handleSendAmountChange(val) {
+    setSendAmount(val);
+    if (hasWithdrawCost) {
+      const num = Number(val) || 0;
+      const calculated = Math.round(num * (costRatePerThousand / 1000));
+      setSendWithdrawCost(calculated > 0 ? String(calculated) : '');
+    }
+  }
+
+  function toggleWithdrawCost(checked) {
+    setHasWithdrawCost(checked);
+    if (checked) {
+      const num = Number(sendAmount) || 0;
+      const calculated = Math.round(num * (costRatePerThousand / 1000));
+      setSendWithdrawCost(calculated > 0 ? String(calculated) : '');
+    } else {
+      setSendWithdrawCost('');
+    }
+  }
+
+  function handleCostRateChange(rate) {
+    setCostRatePerThousand(rate);
+    const num = Number(sendAmount) || 0;
+    const calculated = Math.round(num * (rate / 1000));
+    setSendWithdrawCost(calculated > 0 ? String(calculated) : '');
   }
 
   function openReceiveModal() {
@@ -244,6 +279,9 @@ export default function BkashB2BPage() {
         partnerId: sendPartnerId,
         type: 'sent',
         amount: amt,
+        profit: Number(sendProfit) || 0,
+        withdrawCost: hasWithdrawCost ? (Number(sendWithdrawCost) || 0) : 0,
+        costPerThousand: Number(costRatePerThousand) || 2,
         targetBkashNumber: sendTargetNumber.trim(),
         ourAccountId: sendOurAccountId,
         trxId: sendTrxId.trim(),
@@ -668,6 +706,49 @@ export default function BkashB2BPage() {
             </div>
           </div>
 
+          {/* Daily Profit & Fare Info Banner */}
+          {(() => {
+            const todayPExpense = activeP.todayExpense || 0;
+            const startOfToday = new Date(new Date().setHours(0, 0, 0, 0));
+            const todayPTxns = partnerTxns.filter((t) => new Date(t.date) >= startOfToday);
+            const todayPSendProfit = todayPTxns.filter((t) => t.type === 'sent').reduce((a, t) => a + (t.profit || 0), 0);
+            const todayPWithdrawCost = todayPTxns.reduce((a, t) => a + (t.withdrawCost || 0), 0);
+            const todayPNetProfit = todayPExpense + todayPSendProfit - todayPWithdrawCost;
+
+            if (todayPExpense > 0 || todayPSendProfit > 0 || todayPWithdrawCost > 0) {
+              return (
+                <div
+                  style={{
+                    background: todayPNetProfit >= 0 ? '#f0fdf4' : '#fef2f2',
+                    border: `1px solid ${todayPNetProfit >= 0 ? '#bbf7d0' : '#fecaca'}`,
+                    padding: '10px 14px',
+                    borderRadius: 8,
+                    marginTop: 12,
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    fontSize: 13,
+                    flexWrap: 'wrap',
+                    gap: 6,
+                  }}
+                >
+                  <div>
+                    <b style={{ color: todayPNetProfit >= 0 ? '#15803d' : '#b91c1c' }}>
+                      💰 আজকের B2B নিট লাভ: {todayPNetProfit >= 0 ? '+' : ''}{taka(todayPNetProfit)}
+                    </b>
+                    <span style={{ fontSize: 11.5, color: '#64748b', marginLeft: 8 }}>
+                      (দৈনিক খরচ ধরা: +{taka(todayPExpense)} {todayPSendProfit > 0 ? `• বিকাশ পাঠানোর লাভ: +${taka(todayPSendProfit)}` : ''} {todayPWithdrawCost > 0 ? `• টাকা তোলার ভাড়া: -${taka(todayPWithdrawCost)}` : ''})
+                    </span>
+                  </div>
+                  <span className="badge green" style={{ fontSize: 11 }}>
+                    দোকানের মূল লাভে যুক্ত হয়েছে
+                  </span>
+                </div>
+              );
+            }
+            return null;
+          })()}
+
           {/* Quick Action Bar under Daily Card */}
           <div
             className="flex between align-center mt8"
@@ -806,6 +887,25 @@ export default function BkashB2BPage() {
                       >
                         {isSent || isExpense ? '+' : '−'}{taka(t.amount)}
                       </b>
+                      {isSent && (t.withdrawCost > 0 || t.profit > 0) && (
+                        <div style={{ fontSize: 11, marginTop: 2, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          {t.withdrawCost > 0 && (
+                            <span style={{ color: '#dc2626', background: '#fee2e2', padding: '1px 4px', borderRadius: 4 }}>
+                              ভাড়া: -{taka(t.withdrawCost)}
+                            </span>
+                          )}
+                          {t.profit > 0 && (
+                            <span style={{ color: '#16a34a', background: '#dcfce7', padding: '1px 4px', borderRadius: 4 }}>
+                              লাভ: +{taka(t.profit)}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      {isExpense && (
+                        <div style={{ fontSize: 10.5, color: '#15803d', marginTop: 2 }}>
+                          (মূল লাভে যোগ)
+                        </div>
+                      )}
                     </td>
                     <td>
                       <b
@@ -887,11 +987,105 @@ export default function BkashB2BPage() {
                   type="number"
                   placeholder="যেমন: ৫০০০০"
                   value={sendAmount}
-                  onChange={(e) => setSendAmount(e.target.value)}
+                  onChange={(e) => handleSendAmountChange(e.target.value)}
                   style={{ fontSize: 18, fontWeight: 'bold', borderColor: '#f472b6', background: '#fdf2f8' }}
                   required
                   autoFocus
                 />
+              </div>
+
+              {/* Fare / Withdrawal Cost (টাকা তোলার ভাড়া / হাজারে ২ টাকা খরচ) */}
+              <div
+                style={{
+                  background: '#fef2f2',
+                  border: '1px solid #fecaca',
+                  padding: '12px 14px',
+                  borderRadius: 8,
+                }}
+              >
+                <div className="flex between align-center">
+                  <label style={{ fontWeight: 'bold', color: '#991b1b', cursor: 'pointer', margin: 0 }}>
+                    <input
+                      type="checkbox"
+                      checked={hasWithdrawCost}
+                      onChange={(e) => toggleWithdrawCost(e.target.checked)}
+                      style={{ marginRight: 6 }}
+                    />
+                    টাকা তোলার ভাড়া খরচ (হাজারে ২ টাকা)
+                  </label>
+                  <span className="badge red" style={{ fontSize: 11 }}>লাভ থেকে বাদ যাবে</span>
+                </div>
+
+                {hasWithdrawCost && (
+                  <div className="mt8">
+                    <div className="flex between align-center" style={{ gap: 10 }}>
+                      <div style={{ flex: 1 }}>
+                        <span style={{ fontSize: 12, color: '#7f1d1d' }}>হাজারে রেট:</span>
+                        <div className="flex gap mt4">
+                          {[1, 2, 3, 5].map((rate) => (
+                            <button
+                              key={rate}
+                              type="button"
+                              className={`btn sm ${costRatePerThousand === rate ? 'red' : 'gray'}`}
+                              style={{ padding: '2px 8px', fontSize: 11 }}
+                              onClick={() => handleCostRateChange(rate)}
+                            >
+                              হাজারে {rate}৳
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div style={{ width: 140 }}>
+                        <label style={{ fontSize: 12, color: '#7f1d1d', fontWeight: 'bold' }}>ভাড়া খরচ (৳):</label>
+                        <input
+                          type="number"
+                          placeholder="যেমন: ১০০"
+                          value={sendWithdrawCost}
+                          onChange={(e) => setSendWithdrawCost(e.target.value)}
+                          style={{
+                            fontSize: 16,
+                            fontWeight: 'bold',
+                            color: '#dc2626',
+                            background: '#fff',
+                            borderColor: '#f87171',
+                          }}
+                        />
+                      </div>
+                    </div>
+                    <div style={{ fontSize: 11.5, color: '#b91c1c', marginTop: 6 }}>
+                      💡 পার্টনারকে পাঠানো টাকা তুলতে যে ভাড়া খরচ হয়েছে, তা মূল লাভ থেকে স্বয়ংক্রিয়ভাবে বাদ যাবে।
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Commission / Profit (বিকাশ পাঠানোর লাভ / কমিশন) */}
+              <div
+                style={{
+                  background: '#f0fdf4',
+                  border: '1px solid #bbf7d0',
+                  padding: '10px 14px',
+                  borderRadius: 8,
+                }}
+              >
+                <div className="flex between align-center">
+                  <label style={{ fontWeight: 'bold', color: '#166534', margin: 0 }}>
+                    বিকাশ পাঠানোর লাভ / কমিশন (ঐচ্ছিক)
+                  </label>
+                  <span className="badge green" style={{ fontSize: 11 }}>মূল লাভে যোগ হবে</span>
+                </div>
+                <div className="mt4">
+                  <input
+                    type="number"
+                    placeholder="যেমন: ৫০ বা ১০০ (না থাকলে খালি রাখুন)"
+                    value={sendProfit}
+                    onChange={(e) => setSendProfit(e.target.value)}
+                    style={{ fontSize: 15, fontWeight: 'bold', color: '#15803d', background: '#fff' }}
+                  />
+                  <div style={{ fontSize: 11.5, color: '#15803d', marginTop: 4 }}>
+                    💡 পার্টনারকে বিকাশ পাঠাতে কোনো লাভ বা কমিশন পেলে লিখুন (মূল লাভে যোগ হবে)।
+                  </div>
+                </div>
               </div>
 
               <div>

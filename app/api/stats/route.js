@@ -61,7 +61,24 @@ export async function GET() {
   const todayExpensesAmt = todayExpenses.reduce((a, e) => a + e.amount, 0);
   const totalExpense = expenses.reduce((a, e) => a + e.amount, 0);
 
-  // Profit calculation
+  // bKash B2B Partner Transactions & Profit
+  const b2bTxns = await BkashB2BTransaction.find().lean();
+  const todayB2BTxns = b2bTxns.filter((t) => new Date(t.date) >= startOfToday);
+
+  // 1. পার্টনারের ওপর যে দৈনিক খরচ ধরা হয় (t.type === 'expense') তা দোকানের লাভ
+  // 2. বিকাশ পাঠানোতে যদি কোনো কমিশন বা লাভ থাকে (t.profit)
+  // 3. টাকা তোলার ভাড়া / খরচ (t.withdrawCost - যেমন: হাজারে ২ টাকা) লাভ থেকে বাদ যাবে
+  const todayB2BDailyCharge = todayB2BTxns.filter((t) => t.type === 'expense').reduce((a, t) => a + (t.amount || 0), 0);
+  const todayB2BSendProfit = todayB2BTxns.filter((t) => t.type === 'sent').reduce((a, t) => a + (t.profit || 0), 0);
+  const todayB2BWithdrawCost = todayB2BTxns.reduce((a, t) => a + (t.withdrawCost || 0), 0);
+  const todayB2BProfit = (todayB2BDailyCharge + todayB2BSendProfit) - todayB2BWithdrawCost;
+
+  const totalB2BDailyCharge = b2bTxns.filter((t) => t.type === 'expense').reduce((a, t) => a + (t.amount || 0), 0);
+  const totalB2BSendProfit = b2bTxns.filter((t) => t.type === 'sent').reduce((a, t) => a + (t.profit || 0), 0);
+  const totalB2BWithdrawCost = b2bTxns.reduce((a, t) => a + (t.withdrawCost || 0), 0);
+  const totalB2BProfit = (totalB2BDailyCharge + totalB2BSendProfit) - totalB2BWithdrawCost;
+
+  // Profit calculation (Main Profit / মূল লাভ)
   const todaySalesProfit = todaySales.reduce((acc, s) => {
     const saleItemsProfit = s.items.reduce((sum, it) => {
       return sum + ((it.price - (it.buyPrice || 0)) * it.qty);
@@ -76,8 +93,8 @@ export async function GET() {
     return acc + saleItemsProfit - s.discount;
   }, 0);
 
-  const todayProfit = todaySalesProfit + todayRechargeProfit + todayBkashProfit - todayExpensesAmt;
-  const totalProfit = grossProfitAll + rechargeProfitAll + bkashProfitAll - totalExpense;
+  const todayProfit = todaySalesProfit + todayRechargeProfit + todayBkashProfit + todayB2BProfit - todayExpensesAmt;
+  const totalProfit = grossProfitAll + rechargeProfitAll + bkashProfitAll + totalB2BProfit - totalExpense;
 
   // Stock
   const products = await Product.find().lean();
@@ -144,7 +161,6 @@ export async function GET() {
   const cashInHand = drawer1Balance + drawer2Balance;
 
   // bKash B2B Partner Due
-  const b2bTxns = await BkashB2BTransaction.find().lean();
   const b2bTotalSent = b2bTxns.filter((t) => t.type === 'sent').reduce((a, t) => a + (t.amount || 0), 0);
   const b2bTotalReceived = b2bTxns.filter((t) => t.type === 'received').reduce((a, t) => a + (t.amount || 0), 0);
   const b2bCurrentDue = b2bTotalSent - b2bTotalReceived;
@@ -177,5 +193,13 @@ export async function GET() {
     capitalFromHome,
     openingSalesChange,
     b2bCurrentDue,
+    todayB2BProfit,
+    totalB2BProfit,
+    todayB2BDailyCharge,
+    todayB2BSendProfit,
+    todayB2BWithdrawCost,
+    totalB2BDailyCharge,
+    totalB2BSendProfit,
+    totalB2BWithdrawCost,
   });
 }
