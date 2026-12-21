@@ -200,7 +200,7 @@ export default function ReportPage() {
                 {taka(mSummary.monthlyNetProfit || 0)}
               </div>
               <div className="muted" style={{ fontSize: 11.5, marginTop: 4 }}>
-                পণ্য লাভ: <b>{taka(mSummary.monthlySalesProfit || 0)}</b> • বিকাশ: <b>{taka(mSummary.monthlyBkashProfit || 0)}</b> • রিচার্জ: <b>{taka(mSummary.monthlyRechargeProfit || 0)}</b>
+                পণ্য: <b>{taka(mSummary.monthlySalesProfit || 0)}</b> • বিকাশ: <b>{taka(mSummary.monthlyBkashProfit || 0)}</b> • রিচার্জ: <b>{taka(mSummary.monthlyRechargeProfit || 0)}</b> • B2B: <b>{taka(mSummary.monthlyB2BProfit || 0)}</b>
               </div>
             </div>
 
@@ -464,6 +464,14 @@ export default function ReportPage() {
                 <div className="flex between">
                   <span className="muted">মোবাইল রিচার্জ কমিশন লাভ</span>
                   <b className="green">{taka(r.rechargeProfit || 0)}</b>
+                </div>
+                <div className="flex between">
+                  <span className="muted">বিকাশ পার্টনার নিট লাভ (B2B)</span>
+                  <b className={(r.b2bProfit || 0) >= 0 ? 'green' : 'red'}>{taka(r.b2bProfit || 0)}</b>
+                </div>
+                <div className="flex between" style={{ fontSize: 12.5, paddingLeft: 10 }}>
+                  <span className="muted">↳ এজেন্ট লাভ: {taka(r.b2bSendProfit || 0)} • দৈনিক চার্জ: {taka(r.b2bDailyCharge || 0)}</span>
+                  <span className="red">ভাড়া বাদ: −{taka(r.b2bWithdrawCost || 0)}</span>
                 </div>
                 <hr />
                 <div className="flex between">

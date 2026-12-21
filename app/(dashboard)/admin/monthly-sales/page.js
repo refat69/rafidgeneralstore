@@ -193,7 +193,7 @@ export default function MonthlySalesPage() {
             {taka(summary.monthlyNetProfit || 0)}
           </div>
           <div className="muted" style={{ fontSize: 11.5, marginTop: 4 }}>
-            পণ্য লাভ {taka(summary.monthlySalesProfit || 0)} + রিচার্জ {taka(summary.monthlyRechargeProfit || 0)} + বিকাশ {taka(summary.monthlyBkashProfit || 0)} − খরচ
+            পণ্য {taka(summary.monthlySalesProfit || 0)} + রিচার্জ {taka(summary.monthlyRechargeProfit || 0)} + বিকাশ {taka(summary.monthlyBkashProfit || 0)} + B2B {taka(summary.monthlyB2BProfit || 0)} − খরচ
           </div>
         </div>
 

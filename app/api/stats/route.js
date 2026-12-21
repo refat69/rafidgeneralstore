@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { connectDB } from '@/lib/db';
-import { Product, Sale, Baki, Bkash, BkashAccount, Expense, StockLog, Recharge, CashTransaction, BkashB2BTransaction } from '@/lib/models';
+import { Product, Sale, Baki, Bkash, BkashAccount, Expense, StockLog, Recharge, CashTransaction, BkashB2BTransaction, BkashPartner } from '@/lib/models';
 import { getSessionUserId } from '@/lib/auth';
+import { buildAccountTypeMap, summarizeB2BTransactions } from '@/lib/b2b';
 
 export async function GET() {
   if (!getSessionUserId()) return NextResponse.json({ error: 'না' }, { status: 401 });
@@ -62,21 +63,28 @@ export async function GET() {
   const totalExpense = expenses.reduce((a, e) => a + e.amount, 0);
 
   // bKash B2B Partner Transactions & Profit
-  const b2bTxns = await BkashB2BTransaction.find().lean();
+  // Rule: Personal SIM send -> 0 profit; Agent SIM send -> profit added;
+  // Daily partner charge ('expense') -> added to due & main profit;
+  // Fare / withdraw cost ('fare' or legacy withdrawCost) -> deducted from main profit (NOT partner due).
+  const [b2bTxns, b2bPartners] = await Promise.all([
+    BkashB2BTransaction.find().lean(),
+    BkashPartner.find().lean(),
+  ]);
+  const b2bAccountTypeMap = buildAccountTypeMap(bkashAccounts);
   const todayB2BTxns = b2bTxns.filter((t) => new Date(t.date) >= startOfToday);
 
-  // 1. পার্টনারের ওপর যে দৈনিক খরচ ধরা হয় (t.type === 'expense') তা দোকানের লাভ
-  // 2. বিকাশ পাঠানোতে যদি কোনো কমিশন বা লাভ থাকে (t.profit)
-  // 3. টাকা তোলার ভাড়া / খরচ (t.withdrawCost - যেমন: হাজারে ২ টাকা) লাভ থেকে বাদ যাবে
-  const todayB2BDailyCharge = todayB2BTxns.filter((t) => t.type === 'expense').reduce((a, t) => a + (t.amount || 0), 0);
-  const todayB2BSendProfit = todayB2BTxns.filter((t) => t.type === 'sent').reduce((a, t) => a + (t.profit || 0), 0);
-  const todayB2BWithdrawCost = todayB2BTxns.reduce((a, t) => a + (t.withdrawCost || 0), 0);
-  const todayB2BProfit = (todayB2BDailyCharge + todayB2BSendProfit) - todayB2BWithdrawCost;
+  const todayB2BSum = summarizeB2BTransactions(todayB2BTxns, b2bAccountTypeMap);
+  const totalB2BSum = summarizeB2BTransactions(b2bTxns, b2bAccountTypeMap);
 
-  const totalB2BDailyCharge = b2bTxns.filter((t) => t.type === 'expense').reduce((a, t) => a + (t.amount || 0), 0);
-  const totalB2BSendProfit = b2bTxns.filter((t) => t.type === 'sent').reduce((a, t) => a + (t.profit || 0), 0);
-  const totalB2BWithdrawCost = b2bTxns.reduce((a, t) => a + (t.withdrawCost || 0), 0);
-  const totalB2BProfit = (totalB2BDailyCharge + totalB2BSendProfit) - totalB2BWithdrawCost;
+  const todayB2BDailyCharge = todayB2BSum.dailyCharge;
+  const todayB2BSendProfit = todayB2BSum.agentProfit;
+  const todayB2BWithdrawCost = todayB2BSum.fareCost;
+  const todayB2BProfit = todayB2BSum.netProfit;
+
+  const totalB2BDailyCharge = totalB2BSum.dailyCharge;
+  const totalB2BSendProfit = totalB2BSum.agentProfit;
+  const totalB2BWithdrawCost = totalB2BSum.fareCost;
+  const totalB2BProfit = totalB2BSum.netProfit;
 
   // Profit calculation (Main Profit / মূল লাভ)
   const todaySalesProfit = todaySales.reduce((acc, s) => {
@@ -160,10 +168,9 @@ export async function GET() {
   const drawer2Balance = openingSalesChange + todaySalesCash + todayRechargeCash - todayExpensesAmt - todayWithdrawnToHome;
   const cashInHand = drawer1Balance + drawer2Balance;
 
-  // bKash B2B Partner Due
-  const b2bTotalSent = b2bTxns.filter((t) => t.type === 'sent').reduce((a, t) => a + (t.amount || 0), 0);
-  const b2bTotalReceived = b2bTxns.filter((t) => t.type === 'received').reduce((a, t) => a + (t.amount || 0), 0);
-  const b2bCurrentDue = b2bTotalSent - b2bTotalReceived;
+  // bKash B2B Partner Due (opening + sent + daily charge - received; fare never changes partner due)
+  const b2bTotalOpening = b2bPartners.reduce((a, p) => a + (Number(p.openingDue) || 0), 0);
+  const b2bCurrentDue = b2bTotalOpening + totalB2BSum.totalSent + totalB2BSum.totalExpense - totalB2BSum.totalReceived;
 
   return NextResponse.json({
     totalSales,

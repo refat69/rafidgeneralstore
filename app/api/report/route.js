@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { connectDB } from '@/lib/db';
-import { Product, Sale, Bkash, Expense, Recharge, BkashB2BTransaction } from '@/lib/models';
+import { Product, Sale, Bkash, BkashAccount, Expense, Recharge, BkashB2BTransaction } from '@/lib/models';
 import { getSessionUserId } from '@/lib/auth';
+import { buildAccountTypeMap, summarizeB2BTransactions } from '@/lib/b2b';
 
 export async function GET() {
   if (!getSessionUserId()) return NextResponse.json({ error: 'না' }, { status: 401 });
@@ -13,6 +14,8 @@ export async function GET() {
   const bkash = await Bkash.find().lean();
   const recharges = await Recharge.find().lean();
   const b2bTxns = await BkashB2BTransaction.find().lean();
+  const bkashAccounts = await BkashAccount.find().lean();
+  const b2bAccountTypeMap = buildAccountTypeMap(bkashAccounts);
 
   const productSales = sales.reduce((a, s) => a + s.totalAmount, 0);
   const rechargeSales = recharges.reduce((a, r) => a + (r.amount || 0), 0);
@@ -23,11 +26,12 @@ export async function GET() {
   const bkashProfit = bkash.reduce((a, t) => a + (t.profit || 0), 0);
   const rechargeProfit = recharges.reduce((a, r) => a + (r.commission || 0), 0);
 
-  // B2B Partner Profit (দৈনিক চার্জ + বিকাশ পাঠানো লাভ - টাকা তোলার ভাড়া খরচ)
-  const b2bDailyCharge = b2bTxns.filter((t) => t.type === 'expense').reduce((a, t) => a + (t.amount || 0), 0);
-  const b2bSendProfit = b2bTxns.filter((t) => t.type === 'sent').reduce((a, t) => a + (t.profit || 0), 0);
-  const b2bWithdrawCost = b2bTxns.reduce((a, t) => a + (t.withdrawCost || 0), 0);
-  const b2bProfit = (b2bDailyCharge + b2bSendProfit) - b2bWithdrawCost;
+  // B2B Partner Profit (এজেন্ট সিমের লাভ + দৈনিক চার্জ - ভাড়া/টাকা তোলার খরচ; পার্সোনাল সিমে লাভ ০)
+  const b2bSum = summarizeB2BTransactions(b2bTxns, b2bAccountTypeMap);
+  const b2bDailyCharge = b2bSum.dailyCharge;
+  const b2bSendProfit = b2bSum.agentProfit;
+  const b2bWithdrawCost = b2bSum.fareCost;
+  const b2bProfit = b2bSum.netProfit;
 
   // COGS from sale items
   let cogs = 0;

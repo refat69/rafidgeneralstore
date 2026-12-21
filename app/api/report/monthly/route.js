@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { connectDB } from '@/lib/db';
-import { Product, Sale, Bkash, Expense, Recharge, StockLog, BkashB2BTransaction } from '@/lib/models';
+import { Product, Sale, Bkash, BkashAccount, Expense, Recharge, StockLog, BkashB2BTransaction } from '@/lib/models';
 import { getSessionUserId } from '@/lib/auth';
+import { buildAccountTypeMap, summarizeB2BTransactions } from '@/lib/b2b';
 
 const BN_MONTHS = [
   'জানুয়ারি', 'ফেব্রুয়ারি', 'মার্চ', 'এপ্রিল', 'মে', 'জুন',
@@ -40,7 +41,7 @@ export async function GET(req) {
   const endOfMonth = new Date(year, monthNumber - 1, daysInMonth, 23, 59, 59, 999);
 
   // Fetch all transactions in that month in parallel
-  const [products, sales, expenses, bkash, recharges, stockLogs, b2bTxns] = await Promise.all([
+  const [products, sales, expenses, bkash, recharges, stockLogs, b2bTxns, bkashAccounts] = await Promise.all([
     Product.find().lean(),
     Sale.find({ date: { $gte: startOfMonth, $lte: endOfMonth } }).sort({ date: 1 }).lean(),
     Expense.find({ date: { $gte: startOfMonth, $lte: endOfMonth } }).sort({ date: 1 }).lean(),
@@ -48,7 +49,9 @@ export async function GET(req) {
     Recharge.find({ date: { $gte: startOfMonth, $lte: endOfMonth } }).sort({ date: 1 }).lean(),
     StockLog.find({ date: { $gte: startOfMonth, $lte: endOfMonth } }).sort({ date: 1 }).lean(),
     BkashB2BTransaction.find({ date: { $gte: startOfMonth, $lte: endOfMonth } }).sort({ date: 1 }).lean(),
+    BkashAccount.find().lean(),
   ]);
+  const b2bAccountTypeMap = buildAccountTypeMap(bkashAccounts);
 
   // Map products for fast buyPrice lookup
   const productMap = new Map();
@@ -140,11 +143,12 @@ export async function GET(req) {
     // 3. Bkash
     const dayBkashProf = dayBkashList.reduce((a, t) => a + (t.profit || 0), 0);
 
-    // 4. B2B Partner Profit: (দৈনিক চার্জ + বিকাশ পাঠানো লাভ) - টাকা তোলার ভাড়া খরচ
-    const dayB2BDailyCharge = dayB2BList.filter((t) => t.type === 'expense').reduce((a, t) => a + (t.amount || 0), 0);
-    const dayB2BSendProfit = dayB2BList.filter((t) => t.type === 'sent').reduce((a, t) => a + (t.profit || 0), 0);
-    const dayB2BWithdrawCost = dayB2BList.reduce((a, t) => a + (t.withdrawCost || 0), 0);
-    const dayB2BProf = (dayB2BDailyCharge + dayB2BSendProfit) - dayB2BWithdrawCost;
+    // 4. B2B Partner Profit: (এজেন্ট সিমের লাভ + দৈনিক চার্জ) - ভাড়া/টাকা তোলার খরচ (পার্সোনাল সিমে লাভ ০)
+    const dayB2BSum = summarizeB2BTransactions(dayB2BList, b2bAccountTypeMap);
+    const dayB2BDailyCharge = dayB2BSum.dailyCharge;
+    const dayB2BSendProfit = dayB2BSum.agentProfit;
+    const dayB2BWithdrawCost = dayB2BSum.fareCost;
+    const dayB2BProf = dayB2BSum.netProfit;
 
     // 5. Expense
     const dayExpAmt = dayExpensesList.reduce((a, e) => a + (e.amount || 0), 0);

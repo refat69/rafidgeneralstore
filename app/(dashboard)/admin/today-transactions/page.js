@@ -42,10 +42,15 @@ export default function TodayTransactionsPage() {
 
   const todayBkashProfit = bkash.reduce((a, t) => a + (t.profit || 0), 0);
 
-  // bKash B2B Partner Profit: (দৈনিক খরচ ধরা + বিকাশ পাঠানো লাভ) - টাকা তোলার ভাড়া খরচ
+  // bKash B2B Partner Profit: (এজেন্ট সিমের লাভ + দৈনিক খরচ ধরা) - ভাড়া/টাকা তোলার খরচ (পার্সোনাল সিমে লাভ ০)
   const todayB2BDailyCharge = b2bTransactions.filter((t) => t.type === 'expense').reduce((a, t) => a + (t.amount || 0), 0);
-  const todayB2BSendProfit = b2bTransactions.filter((t) => t.type === 'sent').reduce((a, t) => a + (t.profit || 0), 0);
-  const todayB2BWithdrawCost = b2bTransactions.reduce((a, t) => a + (t.withdrawCost || 0), 0);
+  const todayB2BSendProfit = b2bTransactions
+    .filter((t) => t.type === 'sent')
+    .reduce((a, t) => a + (typeof t.effectiveProfit === 'number' ? t.effectiveProfit : (t.ourAccountType === 'agent' ? (t.profit || 0) : 0)), 0);
+  const todayB2BWithdrawCost = b2bTransactions.reduce(
+    (a, t) => a + (typeof t.effectiveFareCost === 'number' ? t.effectiveFareCost : (t.type === 'fare' ? (t.amount || 0) : (t.withdrawCost || 0))),
+    0
+  );
   const todayB2BProfit = (todayB2BDailyCharge + todayB2BSendProfit) - todayB2BWithdrawCost;
 
   const todayExpensesAmt = expenses.reduce((a, e) => a + e.amount, 0);
@@ -85,7 +90,10 @@ export default function TodayTransactionsPage() {
           <div className="label" style={{ fontWeight: 'bold' }}>💰 আজকের মোট লাভ (Net Profit)</div>
           <div className={`value ${todayNetProfit >= 0 ? 'green' : 'red'}`} style={{ fontSize: 28 }}>{taka(todayNetProfit)}</div>
           <div className="muted" style={{ fontSize: 11, marginTop: 4 }}>
-            পণ্য {taka(todaySalesProfit)} + রিচার্জ {taka(todayRechargeProfit)} + বিকাশ {taka(todayBkashProfit)} − খরচ {taka(todayExpensesAmt)}
+            পণ্য {taka(todaySalesProfit)} + রিচার্জ {taka(todayRechargeProfit)} + বিকাশ {taka(todayBkashProfit)} + B2B {taka(todayB2BProfit)} − খরচ {taka(todayExpensesAmt)}
+            {todayB2BWithdrawCost > 0 && (
+              <span style={{ color: '#dc2626' }}> (ভাড়া বাদ: −{taka(todayB2BWithdrawCost)})</span>
+            )}
           </div>
         </div>
         <div className="card" style={{ borderLeft: '4px solid #2563eb' }}>

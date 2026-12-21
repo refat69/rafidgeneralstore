@@ -13,21 +13,28 @@ export default function BkashB2BPage() {
   // Selected partner ID
   const [selectedPartnerId, setSelectedPartnerId] = useState('');
 
-  // Modals: null | 'send' | 'receive' | 'expense' | 'opening' | 'partner' | 'memo'
+  // Modals: null | 'send' | 'receive' | 'expense' | 'fare' | 'opening' | 'partner' | 'memo'
   const [activeModal, setActiveModal] = useState(null);
 
   // --- Form: Send bKash (বিকাশ পাঠালাম) ---
   const [sendPartnerId, setSendPartnerId] = useState('');
   const [sendAmount, setSendAmount] = useState('');
   const [sendProfit, setSendProfit] = useState('');
-  const [sendWithdrawCost, setSendWithdrawCost] = useState('');
-  const [hasWithdrawCost, setHasWithdrawCost] = useState(true);
-  const [costRatePerThousand, setCostRatePerThousand] = useState(2);
+  const [sendProfitRate, setSendProfitRate] = useState('');
+  const [sendSourceType, setSendSourceType] = useState('personal'); // 'personal' | 'agent'
   const [sendTargetNumber, setSendTargetNumber] = useState('');
   const [sendOurAccountId, setSendOurAccountId] = useState('');
   const [sendTrxId, setSendTrxId] = useState('');
   const [sendDate, setSendDate] = useState('');
   const [sendNote, setSendNote] = useState('');
+
+  // --- Form: Fare / Withdrawal Cost (টাকা তোলার ভাড়া ও খরচ - আলাদা হিসাব, দৈনিক লাভ থেকে বাদ) ---
+  const [farePartnerId, setFarePartnerId] = useState('');
+  const [fareBaseAmount, setFareBaseAmount] = useState('');
+  const [fareRatePerThousand, setFareRatePerThousand] = useState('2');
+  const [fareAmount, setFareAmount] = useState('');
+  const [fareNote, setFareNote] = useState('টাকা তোলার ভাড়া / খরচ');
+  const [fareDate, setFareDate] = useState('');
 
   // --- Form: Receive Payment (পার্টনার ব্যাংকে পাঠালো) ---
   const [receivePartnerId, setReceivePartnerId] = useState('');
@@ -99,41 +106,78 @@ export default function BkashB2BPage() {
     setSendTargetNumber(p?.bkashNumbers?.[0] || '');
     setSendAmount('');
     setSendProfit('');
-    setSendWithdrawCost('');
-    setHasWithdrawCost(true);
-    setCostRatePerThousand(2);
-    setSendOurAccountId(data?.accounts?.[0]?._id || '');
+    setSendProfitRate('');
+    const firstAcc = data?.accounts?.[0];
+    setSendOurAccountId(firstAcc?._id || '');
+    setSendSourceType(firstAcc?.accountType === 'agent' ? 'agent' : 'personal');
     setSendTrxId('');
     setSendNote('');
     setSendDate(new Date().toISOString().slice(0, 16));
     setActiveModal('send');
   }
 
+  function handleSendAccountChange(accId) {
+    setSendOurAccountId(accId);
+    if (accId) {
+      const acc = data?.accounts?.find((a) => a._id === accId);
+      const nextType = acc?.accountType === 'agent' ? 'agent' : 'personal';
+      setSendSourceType(nextType);
+      if (nextType === 'personal') {
+        setSendProfit('');
+        setSendProfitRate('');
+      }
+    }
+  }
+
+  function handleSendSourceTypeChange(nextType) {
+    setSendSourceType(nextType);
+    if (nextType === 'personal') {
+      setSendProfit('');
+      setSendProfitRate('');
+    }
+  }
+
   function handleSendAmountChange(val) {
     setSendAmount(val);
-    if (hasWithdrawCost) {
+    if (sendSourceType === 'agent' && sendProfitRate !== '') {
       const num = Number(val) || 0;
-      const calculated = Math.round(num * (costRatePerThousand / 1000));
-      setSendWithdrawCost(calculated > 0 ? String(calculated) : '');
+      const rate = Number(sendProfitRate) || 0;
+      const calc = Math.round((num * rate) / 1000);
+      setSendProfit(calc > 0 ? String(calc) : '');
     }
   }
 
-  function toggleWithdrawCost(checked) {
-    setHasWithdrawCost(checked);
-    if (checked) {
-      const num = Number(sendAmount) || 0;
-      const calculated = Math.round(num * (costRatePerThousand / 1000));
-      setSendWithdrawCost(calculated > 0 ? String(calculated) : '');
-    } else {
-      setSendWithdrawCost('');
-    }
-  }
-
-  function handleCostRateChange(rate) {
-    setCostRatePerThousand(rate);
+  function applySendProfitRate(rate) {
+    const rateStr = String(rate);
+    setSendProfitRate(rateStr);
     const num = Number(sendAmount) || 0;
-    const calculated = Math.round(num * (rate / 1000));
-    setSendWithdrawCost(calculated > 0 ? String(calculated) : '');
+    const calc = Math.round((num * Number(rate)) / 1000);
+    setSendProfit(calc > 0 ? String(calc) : '');
+  }
+
+  function openFareModal() {
+    const targetId = selectedPartnerId || (data?.partners[0]?._id || '');
+    setFarePartnerId(targetId);
+    const p = data?.partners?.find((x) => x._id === targetId);
+    const defaultBase = p?.todaySent > 0 ? p.todaySent : (p?.todayReceived > 0 ? p.todayReceived : 0);
+    setFareBaseAmount(defaultBase > 0 ? String(defaultBase) : '');
+    setFareRatePerThousand('2');
+    const calc = defaultBase > 0 ? Math.round((defaultBase * 2) / 1000) : 0;
+    setFareAmount(calc > 0 ? String(calc) : '');
+    setFareNote('টাকা তোলার ভাড়া / খরচ');
+    setFareDate(new Date().toISOString().slice(0, 16));
+    setActiveModal('fare');
+  }
+
+  function handleFareCalcChange(nextBase, nextRate) {
+    setFareBaseAmount(nextBase);
+    setFareRatePerThousand(nextRate);
+    const baseNum = Number(nextBase) || 0;
+    const rateNum = Number(nextRate) || 0;
+    if (baseNum > 0 && rateNum >= 0) {
+      const calc = Math.round((baseNum * rateNum) / 1000);
+      setFareAmount(calc > 0 ? String(calc) : '');
+    }
   }
 
   function openReceiveModal() {
@@ -270,6 +314,12 @@ export default function BkashB2BPage() {
       return;
     }
 
+    // Determine effective SIM type (linked account overrides toggle)
+    const selectedAcc = data?.accounts?.find((a) => a._id === sendOurAccountId);
+    const effectiveType = selectedAcc
+      ? (selectedAcc.accountType === 'agent' ? 'agent' : 'personal')
+      : sendSourceType;
+
     setLoading(true);
     const res = await fetch('/api/bkash-b2b', {
       method: 'POST',
@@ -279,9 +329,8 @@ export default function BkashB2BPage() {
         partnerId: sendPartnerId,
         type: 'sent',
         amount: amt,
-        profit: Number(sendProfit) || 0,
-        withdrawCost: hasWithdrawCost ? (Number(sendWithdrawCost) || 0) : 0,
-        costPerThousand: Number(costRatePerThousand) || 2,
+        ourAccountType: effectiveType,
+        profit: effectiveType === 'agent' ? (Number(sendProfit) || 0) : 0,
         targetBkashNumber: sendTargetNumber.trim(),
         ourAccountId: sendOurAccountId,
         trxId: sendTrxId.trim(),
@@ -296,9 +345,15 @@ export default function BkashB2BPage() {
       return;
     }
 
-    toast.success('✅ বিকাশ পাঠানো সফলভাবে যোগ হয়েছে! (+ পাওনা বৃদ্ধি)');
+    toast.success(
+      effectiveType === 'agent'
+        ? '✅ এজেন্ট সিম থেকে পাঠানো হয়েছে! (+ পাওনা ও মূল লাভে যোগ)'
+        : '✅ পার্সোনাল সিম থেকে পাঠানো হয়েছে! (কোনো নতুন লাভ যোগ হয়নি)'
+    );
     setActiveModal(null);
     setSendAmount('');
+    setSendProfit('');
+    setSendProfitRate('');
     loadData();
   }
 
@@ -378,9 +433,50 @@ export default function BkashB2BPage() {
       return;
     }
 
-    toast.success('✅ দৈনিক খরচ সফলভাবে পার্টনারের পাওনায় যোগ হয়েছে!');
+    toast.success('✅ দৈনিক খরচ সফলভাবে পার্টনারের পাওনায় ও মূল লাভে যোগ হয়েছে!');
     setActiveModal(null);
     setExpenseAmount('');
+    loadData();
+  }
+
+  // --- Handlers: Add Standalone Fare / Withdrawal Cost (দৈনিক লাভ থেকে বাদ যাবে) ---
+  async function handleAddFare(e) {
+    e.preventDefault();
+    const baseNum = Number(fareBaseAmount) || 0;
+    const rateNum = Number(fareRatePerThousand) || 0;
+    const amt = Number(fareAmount) || (baseNum > 0 && rateNum > 0 ? Math.round((baseNum * rateNum) / 1000) : 0);
+
+    if (!amt || amt <= 0) {
+      toast.error('সঠিক ভাড়া / খরচের পরিমাণ লিখুন');
+      return;
+    }
+
+    setLoading(true);
+    const res = await fetch('/api/bkash-b2b', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'add_transaction',
+        partnerId: farePartnerId || '',
+        type: 'fare',
+        amount: amt,
+        baseAmount: baseNum,
+        costPerThousand: rateNum,
+        note: fareNote.trim() || 'টাকা তোলার ভাড়া / খরচ',
+        date: fareDate ? new Date(fareDate) : new Date(),
+      }),
+    });
+    setLoading(false);
+
+    if (!res.ok) {
+      toast.error('ভাড়া / খরচ সংরক্ষণ করতে সমস্যা হয়েছে');
+      return;
+    }
+
+    toast.success('✅ ভাড়া / খরচ সংরক্ষিত হয়েছে! (দৈনিক মূল লাভ থেকে বাদ যাবে)');
+    setActiveModal(null);
+    setFareAmount('');
+    setFareBaseAmount('');
     loadData();
   }
 
@@ -417,7 +513,9 @@ export default function BkashB2BPage() {
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
 
+  // Partner memo excludes internal 'fare' rows (only tracks what partner owes us)
   const memoTxns = partnerTxns.filter((t) => {
+    if (t.type === 'fare') return false;
     if (memoPeriod === 'today') return new Date(t.date) >= todayStart;
     if (memoPeriod === '7days') {
       const d = new Date();
@@ -524,7 +622,7 @@ export default function BkashB2BPage() {
       <div className="card mb no-print" style={{ padding: '10px 14px', marginBottom: 16 }}>
         <div className="flex between align-center" style={{ flexWrap: 'wrap', gap: 8 }}>
           <div className="flex" style={{ gap: 6, overflowX: 'auto', flex: 1 }}>
-            <span style={{ fontSize: 13, fontWeight: 'bold', color: 'var(--muted)', alignSelf: 'center', whiteSelf: 'nowrap' }}>
+            <span style={{ fontSize: 13, fontWeight: 'bold', color: 'var(--muted)', alignSelf: 'center', whiteSpace: 'nowrap' }}>
               পার্টনার:
             </span>
             {partners.map((p) => {
@@ -602,6 +700,12 @@ export default function BkashB2BPage() {
                 onClick={openExpenseModal}
               >
                 💸 আজকের খরচ যোগ
+              </button>
+              <button
+                className="btn sm red"
+                onClick={openFareModal}
+              >
+                🚕 ভাড়া / খরচ (আলাদা)
               </button>
               <button
                 className="btn sm green"
@@ -706,48 +810,83 @@ export default function BkashB2BPage() {
             </div>
           </div>
 
-          {/* Daily Profit & Fare Info Banner */}
-          {(() => {
-            const todayPExpense = activeP.todayExpense || 0;
-            const startOfToday = new Date(new Date().setHours(0, 0, 0, 0));
-            const todayPTxns = partnerTxns.filter((t) => new Date(t.date) >= startOfToday);
-            const todayPSendProfit = todayPTxns.filter((t) => t.type === 'sent').reduce((a, t) => a + (t.profit || 0), 0);
-            const todayPWithdrawCost = todayPTxns.reduce((a, t) => a + (t.withdrawCost || 0), 0);
-            const todayPNetProfit = todayPExpense + todayPSendProfit - todayPWithdrawCost;
+          {/* Dedicated Fare / Withdrawal Cost & Daily B2B Profit Breakdown */}
+          <div className="grid cols-2" style={{ gap: 12, marginTop: 12 }}>
+            {/* Fare / Cost Box (আলাদা ভাড়া ও খরচের হিসাব) */}
+            <div
+              style={{
+                background: '#fef2f2',
+                border: '1px solid #fecaca',
+                padding: '12px 14px',
+                borderRadius: 10,
+                borderLeft: '4px solid #dc2626',
+              }}
+            >
+              <div className="flex between align-center" style={{ gap: 8 }}>
+                <span style={{ fontSize: 13, fontWeight: 'bold', color: '#991b1b' }}>
+                  🚕 ভাড়া ও টাকা তোলার খরচ (দৈনিক লাভ থেকে বাদ)
+                </span>
+                <button
+                  type="button"
+                  className="btn sm red"
+                  style={{ padding: '2px 8px', fontSize: 11 }}
+                  onClick={openFareModal}
+                >
+                  + ভাড়া / খরচ যোগ
+                </button>
+              </div>
+              <div className="flex between align-center" style={{ marginTop: 6, flexWrap: 'wrap', gap: 8 }}>
+                <div>
+                  <div style={{ fontSize: 20, fontWeight: 'bold', color: '#dc2626' }}>
+                    আজকের ভাড়া: −{taka(activeP.todayFare || 0)}
+                  </div>
+                  <div style={{ fontSize: 11.5, color: '#7f1d1d' }}>
+                    {(activeP.todayFareBase || 0) > 0
+                      ? `হিসাবকৃত টাকা: ${taka(activeP.todayFareBase)} • `
+                      : ''}
+                    মোট ভাড়া (সর্বকালীন): <b>{taka(activeP.totalFare || 0)}</b>
+                  </div>
+                </div>
+                <span className="badge red" style={{ fontSize: 10.5 }}>
+                  পার্টনার পাওনায় যোগ হবে না
+                </span>
+              </div>
+            </div>
 
-            if (todayPExpense > 0 || todayPSendProfit > 0 || todayPWithdrawCost > 0) {
+            {/* Daily B2B Net Profit Box */}
+            {(() => {
+              const todayAgentProfit = activeP.todayAgentProfit || 0;
+              const todayDailyCharge = activeP.todayExpense || 0;
+              const todayFareCost = activeP.todayFare || 0;
+              const todayNet = todayAgentProfit + todayDailyCharge - todayFareCost;
               return (
                 <div
                   style={{
-                    background: todayPNetProfit >= 0 ? '#f0fdf4' : '#fef2f2',
-                    border: `1px solid ${todayPNetProfit >= 0 ? '#bbf7d0' : '#fecaca'}`,
-                    padding: '10px 14px',
-                    borderRadius: 8,
-                    marginTop: 12,
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    fontSize: 13,
-                    flexWrap: 'wrap',
-                    gap: 6,
+                    background: todayNet >= 0 ? '#f0fdf4' : '#fef2f2',
+                    border: `1px solid ${todayNet >= 0 ? '#bbf7d0' : '#fecaca'}`,
+                    padding: '12px 14px',
+                    borderRadius: 10,
+                    borderLeft: `4px solid ${todayNet >= 0 ? '#16a34a' : '#dc2626'}`,
                   }}
                 >
-                  <div>
-                    <b style={{ color: todayPNetProfit >= 0 ? '#15803d' : '#b91c1c' }}>
-                      💰 আজকের B2B নিট লাভ: {todayPNetProfit >= 0 ? '+' : ''}{taka(todayPNetProfit)}
-                    </b>
-                    <span style={{ fontSize: 11.5, color: '#64748b', marginLeft: 8 }}>
-                      (দৈনিক খরচ ধরা: +{taka(todayPExpense)} {todayPSendProfit > 0 ? `• বিকাশ পাঠানোর লাভ: +${taka(todayPSendProfit)}` : ''} {todayPWithdrawCost > 0 ? `• টাকা তোলার ভাড়া: -${taka(todayPWithdrawCost)}` : ''})
+                  <div className="flex between align-center" style={{ gap: 8 }}>
+                    <span style={{ fontSize: 13, fontWeight: 'bold', color: todayNet >= 0 ? '#166534' : '#991b1b' }}>
+                      💰 আজকের B2B নিট লাভ (মূল লাভে যুক্ত)
+                    </span>
+                    <span className={`badge ${todayNet >= 0 ? 'green' : 'red'}`} style={{ fontSize: 10.5 }}>
+                      দোকানের মূল লাভে হিসাব
                     </span>
                   </div>
-                  <span className="badge green" style={{ fontSize: 11 }}>
-                    দোকানের মূল লাভে যুক্ত হয়েছে
-                  </span>
+                  <div style={{ fontSize: 20, fontWeight: 'bold', color: todayNet >= 0 ? '#15803d' : '#dc2626', marginTop: 6 }}>
+                    {todayNet >= 0 ? '+' : ''}{taka(todayNet)}
+                  </div>
+                  <div style={{ fontSize: 11.5, color: '#475569', marginTop: 2 }}>
+                    এজেন্ট লাভ <b>+{taka(todayAgentProfit)}</b> • দৈনিক খরচ ধরা <b>+{taka(todayDailyCharge)}</b> • ভাড়া বাদ <b>−{taka(todayFareCost)}</b>
+                  </div>
                 </div>
               );
-            }
-            return null;
-          })()}
+            })()}
+          </div>
 
           {/* Quick Action Bar under Daily Card */}
           <div
@@ -799,12 +938,15 @@ export default function BkashB2BPage() {
             </span>
           </div>
 
-          <div className="flex" style={{ gap: 8 }}>
+          <div className="flex" style={{ gap: 8, flexWrap: 'wrap' }}>
             <button className="btn sm pink" style={{ background: '#be185d' }} onClick={openSendModal}>
               + বিকাশ পাঠালাম
             </button>
             <button className="btn sm" style={{ background: '#f59e0b', color: '#fff' }} onClick={openExpenseModal}>
               + খরচ যোগ
+            </button>
+            <button className="btn sm red" onClick={openFareModal}>
+              + ভাড়া / খরচ
             </button>
             <button className="btn sm green" onClick={openReceiveModal}>
               + পেমেন্ট পেলাম
@@ -818,7 +960,7 @@ export default function BkashB2BPage() {
               <tr>
                 <th>তারিখ ও সময়</th>
                 <th>লেনদেনের ধরণ</th>
-                <th>বিবরণ (নম্বর / ব্যাংক / খরচ)</th>
+                <th>বিবরণ (নম্বর / ব্যাংক / খরচ / ভাড়া)</th>
                 <th>TrxID / রেফারেন্স</th>
                 <th>টাকার পরিমাণ (৳)</th>
                 <th>অবশিষ্ট পাওনা</th>
@@ -830,9 +972,12 @@ export default function BkashB2BPage() {
               {partnerTxns.map((t) => {
                 const isSent = t.type === 'sent';
                 const isExpense = t.type === 'expense';
+                const isFare = t.type === 'fare';
                 const isRec = t.type === 'received';
+                const simType = t.resolvedAccountType || t.ourAccountType || '';
+                const effProfit = typeof t.effectiveProfit === 'number' ? t.effectiveProfit : (simType === 'agent' ? (t.profit || 0) : 0);
                 return (
-                  <tr key={t._id}>
+                  <tr key={t._id} style={isFare ? { background: '#fff5f5' } : undefined}>
                     <td>
                       <div style={{ fontSize: 11, color: 'var(--muted)' }}>
                         {new Date(t.date).toLocaleDateString('bn-BD')} {new Date(t.date).toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })}
@@ -840,11 +985,21 @@ export default function BkashB2BPage() {
                     </td>
                     <td>
                       <span
-                        className={`badge ${isSent ? 'pink' : isExpense ? 'amber' : 'green'}`}
+                        className={`badge ${isSent ? 'pink' : isExpense ? 'amber' : isFare ? 'red' : 'green'}`}
                         style={{ fontSize: 11 }}
                       >
-                        {isSent ? '📤 বিকাশ পাঠানো' : isExpense ? '💸 দৈনিক খরচ' : '📥 ব্যাংকে প্রাপ্তি'}
+                        {isSent ? '📤 বিকাশ পাঠানো' : isExpense ? '💸 দৈনিক খরচ (পাওনা)' : isFare ? '🚕 ভাড়া / খরচ' : '📥 ব্যাংকে প্রাপ্তি'}
                       </span>
+                      {isSent && simType && (
+                        <div style={{ marginTop: 3 }}>
+                          <span
+                            className={`badge ${simType === 'agent' ? 'blue' : 'gray'}`}
+                            style={{ fontSize: 10, padding: '1px 5px' }}
+                          >
+                            {simType === 'agent' ? 'এজেন্ট সিম' : 'পার্সোনাল সিম'}
+                          </span>
+                        </div>
+                      )}
                     </td>
                     <td>
                       {isSent && (
@@ -860,6 +1015,18 @@ export default function BkashB2BPage() {
                       {isExpense && (
                         <div>
                           <b style={{ color: '#b45309' }}>💸 {t.note || 'দৈনিক খরচ'}</b>
+                        </div>
+                      )}
+                      {isFare && (
+                        <div>
+                          <b style={{ color: '#b91c1c' }}>🚕 {t.note || 'টাকা তোলার ভাড়া'}</b>
+                          {(t.baseAmount > 0 || t.costPerThousand > 0) && (
+                            <div style={{ fontSize: 11, color: '#7f1d1d', marginTop: 2 }}>
+                              {t.baseAmount > 0 ? `টাকা: ${taka(t.baseAmount)}` : ''}
+                              {t.baseAmount > 0 && t.costPerThousand > 0 ? ' • ' : ''}
+                              {t.costPerThousand > 0 ? `হাজারে ${t.costPerThousand}৳ করে` : ''}
+                            </div>
+                          )}
                         </div>
                       )}
                       {isRec && (
@@ -882,21 +1049,26 @@ export default function BkashB2BPage() {
                       <b
                         style={{
                           fontSize: 14,
-                          color: isSent ? '#be185d' : isExpense ? '#d97706' : '#16a34a',
+                          color: isSent ? '#be185d' : isExpense ? '#d97706' : isFare ? '#dc2626' : '#16a34a',
                         }}
                       >
                         {isSent || isExpense ? '+' : '−'}{taka(t.amount)}
                       </b>
-                      {isSent && (t.withdrawCost > 0 || t.profit > 0) && (
+                      {isSent && (
                         <div style={{ fontSize: 11, marginTop: 2, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          {simType === 'agent' && effProfit > 0 && (
+                            <span style={{ color: '#16a34a', background: '#dcfce7', padding: '1px 5px', borderRadius: 4 }}>
+                              এজেন্ট লাভ: +{taka(effProfit)}
+                            </span>
+                          )}
+                          {simType === 'personal' && (
+                            <span style={{ color: '#475569', background: '#f1f5f9', padding: '1px 5px', borderRadius: 4 }}>
+                              লাভ নেই (আগেই ধরা)
+                            </span>
+                          )}
                           {t.withdrawCost > 0 && (
                             <span style={{ color: '#dc2626', background: '#fee2e2', padding: '1px 4px', borderRadius: 4 }}>
                               ভাড়া: -{taka(t.withdrawCost)}
-                            </span>
-                          )}
-                          {t.profit > 0 && (
-                            <span style={{ color: '#16a34a', background: '#dcfce7', padding: '1px 4px', borderRadius: 4 }}>
-                              লাভ: +{taka(t.profit)}
                             </span>
                           )}
                         </div>
@@ -906,16 +1078,25 @@ export default function BkashB2BPage() {
                           (মূল লাভে যোগ)
                         </div>
                       )}
+                      {isFare && (
+                        <div style={{ fontSize: 10.5, color: '#b91c1c', marginTop: 2 }}>
+                          (দৈনিক লাভ থেকে বাদ)
+                        </div>
+                      )}
                     </td>
                     <td>
-                      <b
-                        style={{
-                          fontSize: 14,
-                          color: (t.balanceAfter || 0) >= 0 ? '#15803d' : '#dc2626',
-                        }}
-                      >
-                        {taka(t.balanceAfter || 0)}
-                      </b>
+                      {isFare ? (
+                        <span className="muted" style={{ fontSize: 12 }}>—</span>
+                      ) : (
+                        <b
+                          style={{
+                            fontSize: 14,
+                            color: (t.balanceAfter || 0) >= 0 ? '#15803d' : '#dc2626',
+                          }}
+                        >
+                          {taka(t.balanceAfter || 0)}
+                        </b>
+                      )}
                     </td>
                     <td>
                       <span className="muted" style={{ fontSize: 12 }}>
@@ -982,6 +1163,43 @@ export default function BkashB2BPage() {
               </div>
 
               <div>
+                <label style={{ fontWeight: 'bold' }}>আমাদের কোন সিম থেকে গেল?</label>
+                <select
+                  value={sendOurAccountId}
+                  onChange={(e) => handleSendAccountChange(e.target.value)}
+                >
+                  <option value="">-- সিম ছাড়া শুধু রেকর্ড রাখুন --</option>
+                  {accounts.map((acc) => (
+                    <option key={acc._id} value={acc._id}>
+                      [{acc.accountType === 'agent' ? 'এজেন্ট' : 'পার্সোনাল'}] {acc.number} {acc.name ? `(${acc.name})` : ''} - ব্যালেন্স: {taka(acc.balance)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Manual SIM Type Switch when no SIM selected */}
+              {!sendOurAccountId && (
+                <div className="flex gap" style={{ background: '#f8fafc', padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border)' }}>
+                  <button
+                    type="button"
+                    className={`btn sm ${sendSourceType === 'personal' ? 'blue' : 'gray'}`}
+                    style={{ flex: 1 }}
+                    onClick={() => handleSendSourceTypeChange('personal')}
+                  >
+                    পার্সোনাল (লাভ যোগ হবে না)
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn sm ${sendSourceType === 'agent' ? 'green' : 'gray'}`}
+                    style={{ flex: 1 }}
+                    onClick={() => handleSendSourceTypeChange('agent')}
+                  >
+                    এজেন্ট (মূল লাভে যোগ হবে)
+                  </button>
+                </div>
+              )}
+
+              <div>
                 <label style={{ fontWeight: 'bold', color: '#be185d' }}>পাঠানো টাকা (৳) *</label>
                 <input
                   type="number"
@@ -994,99 +1212,78 @@ export default function BkashB2BPage() {
                 />
               </div>
 
-              {/* Fare / Withdrawal Cost (টাকা তোলার ভাড়া / হাজারে ২ টাকা খরচ) */}
-              <div
-                style={{
-                  background: '#fef2f2',
-                  border: '1px solid #fecaca',
-                  padding: '12px 14px',
-                  borderRadius: 8,
-                }}
-              >
-                <div className="flex between align-center">
-                  <label style={{ fontWeight: 'bold', color: '#991b1b', cursor: 'pointer', margin: 0 }}>
-                    <input
-                      type="checkbox"
-                      checked={hasWithdrawCost}
-                      onChange={(e) => toggleWithdrawCost(e.target.checked)}
-                      style={{ marginRight: 6 }}
-                    />
-                    টাকা তোলার ভাড়া খরচ (হাজারে ২ টাকা)
-                  </label>
-                  <span className="badge red" style={{ fontSize: 11 }}>লাভ থেকে বাদ যাবে</span>
-                </div>
+              {/* Profit Rule: Personal = NO profit, Agent = profit added to main profit */}
+              {(() => {
+                const selectedAcc = accounts.find((a) => a._id === sendOurAccountId);
+                const effType = selectedAcc
+                  ? (selectedAcc.accountType === 'agent' ? 'agent' : 'personal')
+                  : sendSourceType;
 
-                {hasWithdrawCost && (
-                  <div className="mt8">
-                    <div className="flex between align-center" style={{ gap: 10 }}>
+                if (effType === 'personal') {
+                  return (
+                    <div
+                      style={{
+                        background: '#eff6ff',
+                        border: '1px solid #bfdbfe',
+                        padding: '10px 14px',
+                        borderRadius: 8,
+                        fontSize: 12.5,
+                        color: '#1e40af',
+                      }}
+                    >
+                      ℹ️ <b>পার্সোনাল সিম নির্বাচিত:</b> পার্সোনাল থেকে পাঠালে কোনো নতুন লাভ যোগ হবে না (কারণ লাভ আগেই হিসাব হয়ে গেছে)।
+                    </div>
+                  );
+                }
+
+                return (
+                  <div
+                    style={{
+                      background: '#f0fdf4',
+                      border: '1px solid #bbf7d0',
+                      padding: '12px 14px',
+                      borderRadius: 8,
+                    }}
+                  >
+                    <div className="flex between align-center">
+                      <label style={{ fontWeight: 'bold', color: '#166534', margin: 0 }}>
+                        এজেন্ট সিমের লাভ / কমিশন (৳)
+                      </label>
+                      <span className="badge green" style={{ fontSize: 11 }}>মূল লাভে যোগ হবে</span>
+                    </div>
+                    <div className="flex between align-center mt8" style={{ gap: 10 }}>
                       <div style={{ flex: 1 }}>
-                        <span style={{ fontSize: 12, color: '#7f1d1d' }}>হাজারে রেট:</span>
-                        <div className="flex gap mt4">
-                          {[1, 2, 3, 5].map((rate) => (
+                        <span style={{ fontSize: 11.5, color: '#15803d' }}>হাজারে রেট (দ্রুত হিসাব):</span>
+                        <div className="flex gap mt4" style={{ flexWrap: 'wrap' }}>
+                          {[2, 4, 4.1, 4.5, 5].map((rate) => (
                             <button
                               key={rate}
                               type="button"
-                              className={`btn sm ${costRatePerThousand === rate ? 'red' : 'gray'}`}
-                              style={{ padding: '2px 8px', fontSize: 11 }}
-                              onClick={() => handleCostRateChange(rate)}
+                              className={`btn sm ${sendProfitRate === String(rate) ? 'green' : 'gray'}`}
+                              style={{ padding: '2px 7px', fontSize: 11 }}
+                              onClick={() => applySendProfitRate(rate)}
                             >
-                              হাজারে {rate}৳
+                              {rate}৳
                             </button>
                           ))}
                         </div>
                       </div>
-                      <div style={{ width: 140 }}>
-                        <label style={{ fontSize: 12, color: '#7f1d1d', fontWeight: 'bold' }}>ভাড়া খরচ (৳):</label>
+                      <div style={{ width: 130 }}>
                         <input
                           type="number"
-                          placeholder="যেমন: ১০০"
-                          value={sendWithdrawCost}
-                          onChange={(e) => setSendWithdrawCost(e.target.value)}
-                          style={{
-                            fontSize: 16,
-                            fontWeight: 'bold',
-                            color: '#dc2626',
-                            background: '#fff',
-                            borderColor: '#f87171',
-                          }}
+                          placeholder="যেমন: ২০০"
+                          value={sendProfit}
+                          onChange={(e) => setSendProfit(e.target.value)}
+                          style={{ fontSize: 16, fontWeight: 'bold', color: '#15803d', background: '#fff' }}
                         />
                       </div>
                     </div>
-                    <div style={{ fontSize: 11.5, color: '#b91c1c', marginTop: 6 }}>
-                      💡 পার্টনারকে পাঠানো টাকা তুলতে যে ভাড়া খরচ হয়েছে, তা মূল লাভ থেকে স্বয়ংক্রিয়ভাবে বাদ যাবে।
+                    <div style={{ fontSize: 11.5, color: '#15803d', marginTop: 6 }}>
+                      💡 এজেন্ট সিম থেকে পাঠানোয় এই লাভটি সরাসরি দোকানের মূল লাভে যোগ হবে।
                     </div>
                   </div>
-                )}
-              </div>
-
-              {/* Commission / Profit (বিকাশ পাঠানোর লাভ / কমিশন) */}
-              <div
-                style={{
-                  background: '#f0fdf4',
-                  border: '1px solid #bbf7d0',
-                  padding: '10px 14px',
-                  borderRadius: 8,
-                }}
-              >
-                <div className="flex between align-center">
-                  <label style={{ fontWeight: 'bold', color: '#166534', margin: 0 }}>
-                    বিকাশ পাঠানোর লাভ / কমিশন (ঐচ্ছিক)
-                  </label>
-                  <span className="badge green" style={{ fontSize: 11 }}>মূল লাভে যোগ হবে</span>
-                </div>
-                <div className="mt4">
-                  <input
-                    type="number"
-                    placeholder="যেমন: ৫০ বা ১০০ (না থাকলে খালি রাখুন)"
-                    value={sendProfit}
-                    onChange={(e) => setSendProfit(e.target.value)}
-                    style={{ fontSize: 15, fontWeight: 'bold', color: '#15803d', background: '#fff' }}
-                  />
-                  <div style={{ fontSize: 11.5, color: '#15803d', marginTop: 4 }}>
-                    💡 পার্টনারকে বিকাশ পাঠাতে কোনো লাভ বা কমিশন পেলে লিখুন (মূল লাভে যোগ হবে)।
-                  </div>
-                </div>
-              </div>
+                );
+              })()}
 
               <div>
                 <label style={{ fontWeight: 'bold' }}>যে বিকাশ নম্বরে টাকা পাঠালেন *</label>
@@ -1118,21 +1315,6 @@ export default function BkashB2BPage() {
                   }
                   return null;
                 })()}
-              </div>
-
-              <div>
-                <label>আমাদের কোন সিম থেকে গেল? (ঐচ্ছিক)</label>
-                <select
-                  value={sendOurAccountId}
-                  onChange={(e) => setSendOurAccountId(e.target.value)}
-                >
-                  <option value="">-- সিম ছাড়া শুধু রেকর্ড রাখুন --</option>
-                  {accounts.map((acc) => (
-                    <option key={acc._id} value={acc._id}>
-                      {acc.number} {acc.name ? `(${acc.name})` : ''} - ব্যালেন্স: {taka(acc.balance)}
-                    </option>
-                  ))}
-                </select>
               </div>
 
               <div className="grid cols-2" style={{ gap: 10 }}>
@@ -1375,6 +1557,174 @@ export default function BkashB2BPage() {
                   disabled={loading}
                 >
                   {loading ? 'সংরক্ষণ হচ্ছে...' : '➕ খরচ যোগ করুন (+ পাওনা বৃদ্ধি)'}
+                </button>
+                <button type="button" className="btn gray" onClick={() => setActiveModal(null)}>
+                  বাতিল
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ================= MODAL: ADD FARE / WITHDRAWAL COST (আলাদা ভাড়া ও খরচ হিসাব) ================= */}
+      {activeModal === 'fare' && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.5)',
+            display: 'flex',
+            justifyContent: 'center',
+            alignItems: 'center',
+            zIndex: 9999,
+          }}
+        >
+          <div className="card" style={{ width: '480px', maxWidth: '94%', background: '#fff' }}>
+            <div className="flex between align-center mb8">
+              <h3 style={{ margin: 0, color: '#b91c1c' }}>🚕 ভাড়া ও টাকা তোলার খরচ যোগ করুন</h3>
+              <button className="btn sm text gray" onClick={() => setActiveModal(null)}>✕</button>
+            </div>
+            <div
+              style={{
+                background: '#fef2f2',
+                border: '1px solid #fecaca',
+                padding: '8px 12px',
+                borderRadius: 8,
+                fontSize: 12.5,
+                color: '#991b1b',
+                marginBottom: 12,
+              }}
+            >
+              ⚠️ এই খরচটি <b>পার্টনারের পাওনায় যোগ হবে না</b>। এটি আলাদাভাবে হিসাব থাকবে এবং সরাসরি <b>দোকানের দৈনিক লাভ থেকে বাদ যাবে</b>।
+            </div>
+
+            <form className="form-grid" onSubmit={handleAddFare}>
+              <div>
+                <label style={{ fontWeight: 'bold' }}>পার্টনার (ঐচ্ছিক)</label>
+                <select
+                  value={farePartnerId}
+                  onChange={(e) => setFarePartnerId(e.target.value)}
+                >
+                  <option value="">-- সাধারণ ভাড়া / খরচ --</option>
+                  {partners.map((p) => (
+                    <option key={p._id} value={p._id}>
+                      {p.name} {p.phone ? `(${p.phone})` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label style={{ fontWeight: 'bold' }}>কত টাকার ওপর ভাড়া / খরচ কাটলো? (৳)</label>
+                <input
+                  type="number"
+                  placeholder="যেমন: ৫০০০০"
+                  value={fareBaseAmount}
+                  onChange={(e) => handleFareCalcChange(e.target.value, fareRatePerThousand)}
+                  style={{ fontSize: 16, fontWeight: 'bold' }}
+                  autoFocus
+                />
+                {activeP && (activeP.todaySent > 0 || activeP.todayReceived > 0) && (
+                  <div className="flex gap mt4" style={{ flexWrap: 'wrap' }}>
+                    {activeP.todaySent > 0 && (
+                      <button
+                        type="button"
+                        className="btn sm gray"
+                        style={{ fontSize: 11, padding: '2px 8px' }}
+                        onClick={() => handleFareCalcChange(String(activeP.todaySent), fareRatePerThousand)}
+                      >
+                        আজ পাঠানো: {taka(activeP.todaySent)}
+                      </button>
+                    )}
+                    {activeP.todayReceived > 0 && (
+                      <button
+                        type="button"
+                        className="btn sm gray"
+                        style={{ fontSize: 11, padding: '2px 8px' }}
+                        onClick={() => handleFareCalcChange(String(activeP.todayReceived), fareRatePerThousand)}
+                      >
+                        আজ জমা: {taka(activeP.todayReceived)}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="grid cols-2" style={{ gap: 10 }}>
+                <div>
+                  <label style={{ fontWeight: 'bold', color: '#991b1b' }}>হাজারে কত করে কাটলো? (৳)</label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    placeholder="যেমন: 2"
+                    value={fareRatePerThousand}
+                    onChange={(e) => handleFareCalcChange(fareBaseAmount, e.target.value)}
+                    style={{ fontSize: 15, fontWeight: 'bold' }}
+                  />
+                  <div className="flex gap mt4" style={{ flexWrap: 'wrap' }}>
+                    {[1, 1.5, 2, 2.5, 3, 5].map((rate) => (
+                      <button
+                        key={rate}
+                        type="button"
+                        className={`btn sm ${Number(fareRatePerThousand) === rate ? 'red' : 'gray'}`}
+                        style={{ padding: '2px 6px', fontSize: 11 }}
+                        onClick={() => handleFareCalcChange(fareBaseAmount, String(rate))}
+                      >
+                        {rate}৳
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label style={{ fontWeight: 'bold', color: '#dc2626' }}>মোট ভাড়া / খরচ (৳) *</label>
+                  <input
+                    type="number"
+                    placeholder="যেমন: ১০০"
+                    value={fareAmount}
+                    onChange={(e) => setFareAmount(e.target.value)}
+                    style={{
+                      fontSize: 18,
+                      fontWeight: 'bold',
+                      color: '#dc2626',
+                      borderColor: '#f87171',
+                      background: '#fef2f2',
+                    }}
+                    required
+                  />
+                  <div style={{ fontSize: 11, color: '#64748b', marginTop: 4 }}>
+                    ইচ্ছা করলে সরাসরি মোট টাকাও লিখতে পারবেন
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label>বিবরণ / নোট</label>
+                <input
+                  placeholder="যেমন: ব্যাংক থেকে টাকা তোলার ভাড়া"
+                  value={fareNote}
+                  onChange={(e) => setFareNote(e.target.value)}
+                />
+              </div>
+
+              <div>
+                <label>তারিখ ও সময়</label>
+                <input
+                  type="datetime-local"
+                  value={fareDate}
+                  onChange={(e) => setFareDate(e.target.value)}
+                />
+              </div>
+
+              <div className="flex gap mt">
+                <button
+                  type="submit"
+                  className="btn red"
+                  style={{ flex: 1, fontWeight: 'bold' }}
+                  disabled={loading}
+                >
+                  {loading ? 'সংরক্ষণ হচ্ছে...' : '🚕 ভাড়া / খরচ সেভ করুন (লাভ থেকে বাদ)'}
                 </button>
                 <button type="button" className="btn gray" onClick={() => setActiveModal(null)}>
                   বাতিল

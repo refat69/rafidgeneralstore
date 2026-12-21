@@ -2,6 +2,13 @@ import { NextResponse } from 'next/server';
 import { connectDB } from '@/lib/db';
 import { BkashPartner, BkashB2BTransaction, BkashAccount, Bkash } from '@/lib/models';
 import { getSessionUserId } from '@/lib/auth';
+import {
+  buildAccountTypeMap,
+  resolveSentAccountType,
+  getB2BSendProfit,
+  getB2BFareCost,
+  summarizeB2BTransactions,
+} from '@/lib/b2b';
 
 export async function GET(req) {
   if (!getSessionUserId()) return NextResponse.json({ error: 'অনুমতি নেই' }, { status: 401 });
@@ -16,8 +23,20 @@ export async function GET(req) {
     BkashAccount.find().sort({ createdAt: 1 }).lean(),
   ]);
 
+  const accountTypeMap = buildAccountTypeMap(accounts);
   const now = new Date();
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+  // Enrich transactions with resolved accountType and effective profit/fareCost for display
+  const enrichedTxns = allTxns.map((t) => {
+    const resolvedType = t.type === 'sent' ? resolveSentAccountType(t, accountTypeMap) : '';
+    return {
+      ...t,
+      resolvedAccountType: resolvedType,
+      effectiveProfit: t.type === 'sent' ? getB2BSendProfit(t, accountTypeMap) : 0,
+      effectiveFareCost: getB2BFareCost(t),
+    };
+  });
 
   // Compute stats per partner
   const enrichedPartners = partners.map((p) => {
@@ -25,59 +44,52 @@ export async function GET(req) {
     const pTxns = allTxns.filter((t) => t.partnerId === pId);
     const openingDue = Number(p.openingDue) || 0;
 
-    const totalSent = pTxns.filter((t) => t.type === 'sent').reduce((a, t) => a + (t.amount || 0), 0);
-    const totalExpense = pTxns.filter((t) => t.type === 'expense').reduce((a, t) => a + (t.amount || 0), 0);
-    const totalReceived = pTxns.filter((t) => t.type === 'received').reduce((a, t) => a + (t.amount || 0), 0);
-    const currentDue = openingDue + totalSent + totalExpense - totalReceived;
+    const pAll = summarizeB2BTransactions(pTxns, accountTypeMap);
+    const currentDue = openingDue + pAll.totalSent + pAll.totalExpense - pAll.totalReceived;
 
     // Today's stats
     const todayTxns = pTxns.filter((t) => new Date(t.date) >= startOfToday);
-    const todaySent = todayTxns.filter((t) => t.type === 'sent').reduce((a, t) => a + (t.amount || 0), 0);
-    const todayExpense = todayTxns.filter((t) => t.type === 'expense').reduce((a, t) => a + (t.amount || 0), 0);
-    const todayReceived = todayTxns.filter((t) => t.type === 'received').reduce((a, t) => a + (t.amount || 0), 0);
-    const previousDue = currentDue - (todaySent + todayExpense - todayReceived);
+    const pToday = summarizeB2BTransactions(todayTxns, accountTypeMap);
+    const previousDue = currentDue - (pToday.totalSent + pToday.totalExpense - pToday.totalReceived);
 
     const lastTx = pTxns.length > 0 ? pTxns[0].date : p.createdAt || p.date;
 
     return {
       ...p,
       openingDue,
-      totalSent,
-      totalExpense,
-      totalReceived,
+      totalSent: pAll.totalSent,
+      totalExpense: pAll.totalExpense,
+      totalReceived: pAll.totalReceived,
+      totalAgentProfit: pAll.agentProfit,
+      totalFare: pAll.fareCost,
+      totalFareBase: pAll.fareBaseAmount,
+      totalNetProfit: pAll.netProfit,
       currentDue,
-      todaySent,
-      todayExpense,
-      todayReceived,
+      todaySent: pToday.totalSent,
+      todayExpense: pToday.totalExpense,
+      todayReceived: pToday.totalReceived,
+      todayAgentProfit: pToday.agentProfit,
+      todayFare: pToday.fareCost,
+      todayFareBase: pToday.fareBaseAmount,
+      todayNetProfit: pToday.netProfit,
       previousDue,
       txCount: pTxns.length,
       lastTx,
     };
   });
 
-  // Filter transactions if partnerId is specified
+  // Filter transactions if partnerId is specified (include general fares if partnerId matches or empty)
   const filteredTxns = partnerId
-    ? allTxns.filter((t) => t.partnerId === partnerId)
-    : allTxns;
+    ? enrichedTxns.filter((t) => t.partnerId === partnerId || (t.type === 'fare' && !t.partnerId))
+    : enrichedTxns;
 
   // Global summary
   const totalOpeningAll = partners.reduce((a, p) => a + (Number(p.openingDue) || 0), 0);
-  const totalSentAll = allTxns.filter((t) => t.type === 'sent').reduce((a, t) => a + (t.amount || 0), 0);
-  const totalExpenseAll = allTxns.filter((t) => t.type === 'expense').reduce((a, t) => a + (t.amount || 0), 0);
-  const totalReceivedAll = allTxns.filter((t) => t.type === 'received').reduce((a, t) => a + (t.amount || 0), 0);
-  const totalDueAll = totalOpeningAll + totalSentAll + totalExpenseAll - totalReceivedAll;
-
-  // B2B Profits and Withdraw Costs
-  const totalB2BDailyCharge = allTxns.filter((t) => t.type === 'expense').reduce((a, t) => a + (t.amount || 0), 0);
-  const totalB2BSendProfit = allTxns.filter((t) => t.type === 'sent').reduce((a, t) => a + (t.profit || 0), 0);
-  const totalWithdrawCost = allTxns.reduce((a, t) => a + (t.withdrawCost || 0), 0);
-  const totalB2BNetProfit = totalB2BDailyCharge + totalB2BSendProfit - totalWithdrawCost;
+  const gAll = summarizeB2BTransactions(allTxns, accountTypeMap);
+  const totalDueAll = totalOpeningAll + gAll.totalSent + gAll.totalExpense - gAll.totalReceived;
 
   const todayTxnsAll = allTxns.filter((t) => new Date(t.date) >= startOfToday);
-  const todayB2BDailyCharge = todayTxnsAll.filter((t) => t.type === 'expense').reduce((a, t) => a + (t.amount || 0), 0);
-  const todayB2BSendProfit = todayTxnsAll.filter((t) => t.type === 'sent').reduce((a, t) => a + (t.profit || 0), 0);
-  const todayWithdrawCost = todayTxnsAll.reduce((a, t) => a + (t.withdrawCost || 0), 0);
-  const todayB2BNetProfit = todayB2BDailyCharge + todayB2BSendProfit - todayWithdrawCost;
+  const gToday = summarizeB2BTransactions(todayTxnsAll, accountTypeMap);
 
   return NextResponse.json({
     partners: enrichedPartners,
@@ -85,18 +97,20 @@ export async function GET(req) {
     accounts,
     summary: {
       totalOpening: totalOpeningAll,
-      totalSent: totalSentAll,
-      totalExpense: totalExpenseAll,
-      totalReceived: totalReceivedAll,
+      totalSent: gAll.totalSent,
+      totalExpense: gAll.totalExpense,
+      totalReceived: gAll.totalReceived,
       totalDue: totalDueAll,
-      totalB2BDailyCharge,
-      totalB2BSendProfit,
-      totalWithdrawCost,
-      totalB2BNetProfit,
-      todayB2BDailyCharge,
-      todayB2BSendProfit,
-      todayWithdrawCost,
-      todayB2BNetProfit,
+      totalB2BDailyCharge: gAll.dailyCharge,
+      totalB2BSendProfit: gAll.agentProfit,
+      totalWithdrawCost: gAll.fareCost,
+      totalFareBase: gAll.fareBaseAmount,
+      totalB2BNetProfit: gAll.netProfit,
+      todayB2BDailyCharge: gToday.dailyCharge,
+      todayB2BSendProfit: gToday.agentProfit,
+      todayWithdrawCost: gToday.fareCost,
+      todayFareBase: gToday.fareBaseAmount,
+      todayB2BNetProfit: gToday.netProfit,
       partnerCount: partners.length,
       txCount: allTxns.length,
     },
@@ -165,31 +179,73 @@ export async function POST(req) {
     return NextResponse.json({ partner: updated });
   }
 
-  // 3. Add B2B Transaction (sent | received | expense)
+  // 3. Add B2B Transaction (sent | received | expense | fare)
   if (action === 'add_transaction') {
     const {
-      partnerId,
-      type, // 'sent' (আমি বিকাশ পাঠালাম) | 'received' (পার্টনার ব্যাংকে পাঠালো) | 'expense' (দৈনিক খরচ)
+      partnerId = '',
+      type, // 'sent' | 'received' | 'expense' | 'fare'
       amount,
       targetBkashNumber = '',
       ourAccountId = '',
+      ourAccountType = '',
       bankName = '',
       bankAccount = '',
       paymentMethod = 'bank',
       trxId = '',
       note = '',
       profit = 0,
+      baseAmount = 0,
       withdrawCost = 0,
       costPerThousand = 2,
       date,
     } = body;
 
+    if (!type || !['sent', 'received', 'expense', 'fare'].includes(type)) {
+      return NextResponse.json({ error: 'লেনদেনের ধরণ সঠিক নয়' }, { status: 400 });
+    }
+
+    // Standalone Fare / Withdrawal Cost (টাকা তোলার ভাড়া / খরচ — পার্টনারের পাওনায় যোগ হবে না, মূল লাভ থেকে বাদ যাবে)
+    if (type === 'fare') {
+      const base = Math.max(0, Number(baseAmount) || 0);
+      const rate = Math.max(0, Number(costPerThousand) || 0);
+      const amt = Number(amount) || (base > 0 && rate > 0 ? Math.round((base * rate) / 1000) : 0);
+
+      if (!amt || amt <= 0) {
+        return NextResponse.json({ error: 'সঠিক ভাড়া / খরচের পরিমাণ দিন' }, { status: 400 });
+      }
+
+      let partner = null;
+      let balanceAfter = 0;
+      if (partnerId) {
+        partner = await BkashPartner.findById(partnerId);
+        if (partner) {
+          const prevTxns = await BkashB2BTransaction.find({ partnerId }).lean();
+          const prevSum = summarizeB2BTransactions(prevTxns);
+          balanceAfter = (Number(partner.openingDue) || 0) + prevSum.totalSent + prevSum.totalExpense - prevSum.totalReceived;
+        }
+      }
+
+      const tx = await BkashB2BTransaction.create({
+        partnerId: partner ? partner._id.toString() : '',
+        partnerName: partner ? partner.name : 'সাধারণ ভাড়া/খরচ',
+        partnerPhone: partner ? (partner.phone || '') : '',
+        type: 'fare',
+        amount: amt,
+        baseAmount: base,
+        withdrawCost: amt,
+        costPerThousand: rate,
+        profit: 0,
+        note: note ? note.trim() : 'টাকা তোলার ভাড়া / খরচ',
+        balanceAfter,
+        date: date ? new Date(date) : new Date(),
+      });
+
+      return NextResponse.json({ transaction: tx }, { status: 201 });
+    }
+
     const amt = Number(amount) || 0;
     if (!partnerId) {
       return NextResponse.json({ error: 'পার্টনার নির্বাচন করুন' }, { status: 400 });
-    }
-    if (!type || !['sent', 'received', 'expense'].includes(type)) {
-      return NextResponse.json({ error: 'লেনদেনের ধরণ সঠিক নয়' }, { status: 400 });
     }
     if (!amt || amt <= 0) {
       return NextResponse.json({ error: 'সঠিক টাকার পরিমাণ দিন' }, { status: 400 });
@@ -216,22 +272,27 @@ export async function POST(req) {
       await partner.save();
     }
 
-    // If sent from our SIM, deduct balance and log in Bkash
+    // Resolve SIM account type & enforce Personal vs Agent profit rule
     let ourAccountNumber = '';
+    let resolvedAccountType = ourAccountType === 'agent' ? 'agent' : 'personal';
     let linkedBkashTxId = '';
+
     if (type === 'sent' && ourAccountId) {
       const ourAcc = await BkashAccount.findById(ourAccountId);
       if (ourAcc) {
         ourAccountNumber = ourAcc.number;
+        resolvedAccountType = ourAcc.accountType === 'agent' ? 'agent' : 'personal';
         ourAcc.balance = (ourAcc.balance || 0) - amt;
         await ourAcc.save();
 
+        // Keep Bkash.profit = 0 here so profit is NEVER double-counted!
+        // Agent B2B profit is counted exclusively from BkashB2BTransaction.profit.
         const bTx = await Bkash.create({
-          bkashType: ourAcc.accountType || 'personal',
+          bkashType: resolvedAccountType,
           accountId: ourAcc._id.toString(),
           accountNumber: ourAcc.number,
           type: 'b2b_send',
-          description: `🤝 B2B বিকাশ পাঠানো: ${partner.name} [${targetBkashNumber || 'নম্বর'}]`,
+          description: `🤝 B2B বিকাশ পাঠানো (${resolvedAccountType === 'agent' ? 'এজেন্ট' : 'পার্সোনাল'}): ${partner.name} [${targetBkashNumber || 'নম্বর'}]`,
           amount: amt,
           cashAmount: 0,
           profit: 0,
@@ -243,13 +304,18 @@ export async function POST(req) {
       }
     }
 
+    // CRITICAL RULE:
+    // Personal SIM send -> NO profit added (already accounted for earlier)
+    // Agent SIM send -> profit IS added to main profit
+    const savedProfit =
+      type === 'sent' && resolvedAccountType === 'agent'
+        ? Math.max(0, Number(profit) || 0)
+        : 0;
+
     // Calculate new running balance for this partner
     const prevTxns = await BkashB2BTransaction.find({ partnerId }).lean();
-    const prevSent = prevTxns.filter((t) => t.type === 'sent').reduce((a, t) => a + (t.amount || 0), 0);
-    const prevExpense = prevTxns.filter((t) => t.type === 'expense').reduce((a, t) => a + (t.amount || 0), 0);
-    const prevRec = prevTxns.filter((t) => t.type === 'received').reduce((a, t) => a + (t.amount || 0), 0);
-    const openingDue = Number(partner.openingDue) || 0;
-    const prevDue = openingDue + prevSent + prevExpense - prevRec;
+    const prevSum = summarizeB2BTransactions(prevTxns);
+    const prevDue = (Number(partner.openingDue) || 0) + prevSum.totalSent + prevSum.totalExpense - prevSum.totalReceived;
 
     let balanceAfter = prevDue;
     if (type === 'sent' || type === 'expense') {
@@ -265,15 +331,17 @@ export async function POST(req) {
       type,
       amount: amt,
       targetBkashNumber: targetBkashNumber ? targetBkashNumber.trim() : '',
-      ourAccountId,
-      ourAccountNumber,
+      ourAccountId: type === 'sent' ? ourAccountId : '',
+      ourAccountNumber: type === 'sent' ? ourAccountNumber : '',
+      ourAccountType: type === 'sent' ? resolvedAccountType : '',
       bankName: bankName ? bankName.trim() : '',
       bankAccount: bankAccount ? bankAccount.trim() : '',
       paymentMethod,
       trxId: trxId ? trxId.trim() : '',
-      profit: Number(profit) || 0,
-      withdrawCost: Number(withdrawCost) || 0,
-      costPerThousand: Number(costPerThousand) || 2,
+      profit: savedProfit,
+      baseAmount: Number(baseAmount) || 0,
+      withdrawCost: type === 'sent' ? Math.max(0, Number(withdrawCost) || 0) : 0,
+      costPerThousand: Number(costPerThousand) || 0,
       note: note ? note.trim() : (type === 'expense' ? 'দৈনিক খরচ বাবদ পাওনা' : ''),
       balanceAfter,
       ref: linkedBkashTxId,
