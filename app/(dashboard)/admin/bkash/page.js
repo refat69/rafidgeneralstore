@@ -20,11 +20,17 @@ export default function BkashPage() {
     totalBundleExpenses: 0,
   });
 
-  // Cash summary from cash ledger
-  const [cashSummary, setCashSummary] = useState({ cashInHand: 0, capitalFromHome: 0 });
+  // Separate daily bKash cash state (NO general shop cashbox & NO historical home cash accumulation)
+  const [bkashDrawer, setBkashDrawer] = useState({
+    todayCapital: 0,
+    bkashCashIn: 0,
+    bkashCashOut: 0,
+    bundlePurchases: 0,
+    balance: 0,
+  });
   const [showAddCashModal, setShowAddCashModal] = useState(false);
   const [homeCashAmount, setHomeCashAmount] = useState('');
-  const [homeCashDesc, setHomeCashDesc] = useState('বিকাশের ক্যাশ আউট ও নতুন মাল কেনার জন্য বাড়ি থেকে আনা ক্যাশ');
+  const [homeCashDesc, setHomeCashDesc] = useState('আজকে বাড়ি থেকে আনা বিকাশ ক্যাশ');
 
   // Form Mode & Tab: 'personal' | 'agent' | 'bundle'
   const [bkashType, setBkashType] = useState('personal');
@@ -132,10 +138,13 @@ export default function BkashPage() {
     fetch('/api/cash?t=' + Date.now())
       .then((r) => r.json())
       .then((d) => {
-        if (d && d.summary) {
-          setCashSummary({
-            cashInHand: d.summary.cashInHand || 0,
-            capitalFromHome: d.summary.capitalFromHome || 0,
+        if (d && d.bkashDrawer) {
+          setBkashDrawer({
+            todayCapital: d.bkashDrawer.todayCapital || 0,
+            bkashCashIn: d.bkashDrawer.bkashCashIn || 0,
+            bkashCashOut: d.bkashDrawer.bkashCashOut || 0,
+            bundlePurchases: d.bkashDrawer.bundlePurchases || 0,
+            balance: d.bkashDrawer.balance || 0,
           });
         }
       })
@@ -321,9 +330,8 @@ export default function BkashPage() {
   }
 
   function openDailyHomeCashModal() {
-    const todayAmt = cashSummary.today?.todayCapitalFromHome ?? cashSummary.capitalFromHome ?? '';
-    setDailyHomeCashAmount(todayAmt ? String(todayAmt) : '');
-    setDailyHomeCashDesc('আজকে বাড়ি থেকে আনা ক্যাশ');
+    setDailyHomeCashAmount(bkashDrawer.todayCapital > 0 ? String(bkashDrawer.todayCapital) : '');
+    setDailyHomeCashDesc('আজকে বাড়ি থেকে আনা বিকাশ ক্যাশ');
     setShowDailyHomeCashModal(true);
   }
 
@@ -604,12 +612,12 @@ export default function BkashPage() {
             বিকাশ ক্যাশআউট, ক্যাশইন, বাড়ি থেকে আনা মূলধন ও সেন্ড মানি বান্ডেল হিসাব
           </div>
         </div>
-        <div className="flex" style={{ gap: 8 }}>
+        <div className="flex" style={{ gap: 8, flexWrap: 'wrap' }}>
           <Link href="/admin/bkash-b2b" className="btn blue">
             🤝 পার্টনার ও ব্যাংক হিসাব (B2B)
           </Link>
-          <button className="btn green" onClick={() => setShowAddCashModal(true)}>
-            🏠 বাড়ি থেকে ক্যাশ ড্রয়ারে আনুন
+          <button className="btn green" onClick={openDailyHomeCashModal}>
+            🏠 আজকের আনা ক্যাশ সেট/পরিবর্তন
           </button>
           <button className="btn pink" onClick={() => setShowAccModal(true)}>
             ➕ নতুন bKash নম্বর যোগ করুন
@@ -617,33 +625,8 @@ export default function BkashPage() {
         </div>
       </div>
 
-      {/* Top 4 Key KPI Cards: Cash In Hand, SIM Wallets, Capital from Home, Net Profit */}
-      <div className="grid cols-4 mb" style={{ marginBottom: 16 }}>
-        <div
-          className="card"
-          style={{
-            borderLeft: `5px solid ${cashSummary.cashInHand >= 0 ? '#16a34a' : '#dc2626'}`,
-            background: cashSummary.cashInHand >= 0 ? '#f0fdf4' : '#fef2f2',
-          }}
-        >
-          <div className="flex between align-center">
-            <span className="label" style={{ fontWeight: 'bold' }}>💰 ক্যাশবাক্সে নগদ টাকা</span>
-            <button
-              className="btn sm green"
-              style={{ padding: '2px 8px', fontSize: 11 }}
-              onClick={() => setShowAddCashModal(true)}
-            >
-              + ক্যাশ আনুন
-            </button>
-          </div>
-          <div className={`value ${cashSummary.cashInHand >= 0 ? 'green' : 'red'}`} style={{ fontSize: 28, marginTop: 4 }}>
-            {taka(cashSummary.cashInHand)}
-          </div>
-          <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
-            ক্যাশআউটে কাস্টমারকে দেওয়ার জন্য নগদ ক্যাশ
-          </div>
-        </div>
-
+      {/* Top 3 Key KPI Cards: SIM Balance, bKash Separate Daily Cash, Monthly Net Profit */}
+      <div className="grid cols-3 mb" style={{ marginBottom: 16 }}>
         <div className="card" style={{ borderLeft: '4px solid #ec4899', background: '#fdf2f8' }}>
           <div className="flex between align-center">
             <span className="label">📱 মোট বিকাশ ব্যালেন্স (All SIMs)</span>
@@ -663,20 +646,34 @@ export default function BkashPage() {
           </div>
         </div>
 
-        <div className="card" style={{ borderLeft: '4px solid #2563eb' }}>
-          <div className="flex between align-center">
-            <span className="label">🏠 বাড়ি থেকে আনা ক্যাশ</span>
+        <div
+          className="card"
+          style={{
+            borderLeft: `5px solid ${bkashDrawer.balance >= 0 ? '#2563eb' : '#dc2626'}`,
+            background: bkashDrawer.balance >= 0 ? '#eff6ff' : '#fef2f2',
+          }}
+        >
+          <div className="flex between align-center" style={{ gap: 6, flexWrap: 'wrap' }}>
+            <span className="label" style={{ fontWeight: 'bold', color: '#1e3a8a' }}>
+              💵 বিকাশের আলাদা ক্যাশ (আজ)
+            </span>
             <button
               className="btn sm blue"
               style={{ padding: '2px 8px', fontSize: 11 }}
               onClick={openDailyHomeCashModal}
             >
-              ✏️ পরিবর্তন
+              ✏️ আনা ক্যাশ পরিবর্তন
             </button>
           </div>
-          <div className="value blue" style={{ fontSize: 28 }}>{taka(cashSummary.today?.todayCapitalFromHome ?? cashSummary.capitalFromHome ?? 0)}</div>
-          <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
-            আজকের আনা ক্যাশ (বাক্স ১)
+          <div className={`value ${bkashDrawer.balance >= 0 ? 'blue' : 'red'}`} style={{ fontSize: 28, marginTop: 4 }}>
+            {taka(bkashDrawer.balance)}
+          </div>
+          <div className="muted" style={{ fontSize: 11.5, marginTop: 4, lineHeight: 1.5 }}>
+            আনা <b>{taka(bkashDrawer.todayCapital)}</b> + ইন <b>{taka(bkashDrawer.bkashCashIn)}</b> − আউট <b>{taka(bkashDrawer.bkashCashOut)}</b>
+            {bkashDrawer.bundlePurchases > 0 ? <> − বান্ডেল <b>{taka(bkashDrawer.bundlePurchases)}</b></> : null}
+          </div>
+          <div style={{ fontSize: 11, color: '#2563eb', marginTop: 2 }}>
+            প্রতিদিন নতুন করে শুরু • আগের দিনের ডাটা ধরে রাখে না
           </div>
         </div>
 
@@ -702,26 +699,26 @@ export default function BkashPage() {
         }}
       >
         <div style={{ fontWeight: 'bold', color: '#0f172a', fontSize: 14, marginBottom: 6 }}>
-          🔄 বিকাশ ও ক্যাশবাক্সের লেনদেন নিয়ম (Cash vs Digital Balance Guide):
+          🔄 বিকাশের আলাদা ক্যাশ সাইকেল (বাড়ি থেকে আনা ক্যাশ ➜ ব্যালেন্স ➜ আবার ক্যাশ):
         </div>
         <div className="grid cols-3" style={{ gap: 10, fontSize: 12.5, lineHeight: 1.6 }}>
-          <div style={{ background: '#ffffff', padding: '8px 12px', borderRadius: 8, borderLeft: '3px solid #16a34a' }}>
-            <b style={{ color: '#15803d' }}>📥 কাস্টমার ক্যাশআউট (টাকা তুললে):</b>
-            <div>• কাস্টমার সিমে ব্যালেন্স পাঠাবে ➜ <b className="pink">+সিমে ব্যালেন্স বাড়বে</b></div>
-            <div>• ক্যাশবাক্স থেকে নগদ ক্যাশ দিবেন ➜ <b className="red">−ক্যাশবাক্স কমবে</b></div>
-            <div>• কাস্টমার থেকে অতিরিক্ত ফি ➜ <b className="green">+আপনার লাভ</b></div>
-          </div>
           <div style={{ background: '#ffffff', padding: '8px 12px', borderRadius: 8, borderLeft: '3px solid #2563eb' }}>
-            <b style={{ color: '#1d4ed8' }}>📤 কাস্টমার ক্যাশইন / সেন্ড মানি:</b>
-            <div>• কাস্টমার আপনাকে নগদ ক্যাশ দেবে ➜ <b className="green">+ক্যাশবাক্স বাড়বে</b></div>
-            <div>• সিম থেকে ব্যালেন্স পাঠাবেন ➜ <b className="red">−সিমে ব্যালেন্স কমবে</b></div>
-            <div>• কাস্টমার ফি দিলে ➜ <b className="green">+আপনার লাভ</b></div>
+            <b style={{ color: '#1d4ed8' }}>🏠 আজকের বাড়ি থেকে আনা ক্যাশ:</b>
+            <div>• প্রতিদিন যা আনবেন শুধু সেটাই এখানে সেট করবেন</div>
+            <div>• আগের দিনের কোনো ক্যাশ ডাটা জমা রাখা হয় না</div>
+            <div>• চাইলে যেকোনো সময় <b>✏️ পরিবর্তন</b> করতে পারবেন</div>
+          </div>
+          <div style={{ background: '#ffffff', padding: '8px 12px', borderRadius: 8, borderLeft: '3px solid #16a34a' }}>
+            <b style={{ color: '#15803d' }}>📥 ক্যাশআউট (ক্যাশ ➜ ব্যালেন্স):</b>
+            <div>• কাস্টমার সিমে ব্যালেন্স পাঠাবে ➜ <b className="pink">+সিমে ব্যালেন্স বাড়বে</b></div>
+            <div>• বিকাশের আলাদা ক্যাশ থেকে দেবেন ➜ <b className="red">−বিকাশ ক্যাশ কমবে</b></div>
+            <div>• অতিরিক্ত চার্জ ➜ <b className="green">+আপনার লাভ</b></div>
           </div>
           <div style={{ background: '#ffffff', padding: '8px 12px', borderRadius: 8, borderLeft: '3px solid #f59e0b' }}>
-            <b style={{ color: '#b45309' }}>🏠 বাড়ি থেকে ক্যাশ আনা ও মাল কেনা:</b>
-            <div>• ক্যাশআউট বা মাল কেনার জন্য ক্যাশ আনলে ➜ <b className="blue">+ক্যাশবাক্সে জমা</b></div>
-            <div>• পাইকারি মাল কেনা ও খরচ ➜ <b className="red">−ক্যাশবাক্স কমবে</b></div>
-            <div>• সেন্ড মানি বান্ডেল ক্রয় ➜ <b className="amber">−বিকাশ লাভ থেকে বাদ</b></div>
+            <b style={{ color: '#b45309' }}>📤 ক্যাশইন / সেন্ড মানি (ব্যালেন্স ➜ ক্যাশ):</b>
+            <div>• সিম থেকে ব্যালেন্স যাবে ➜ <b className="red">−সিমে ব্যালেন্স কমবে</b></div>
+            <div>• কাস্টমার থেকে ক্যাশ পাবেন ➜ <b className="green">+বিকাশ ক্যাশ বাড়বে</b></div>
+            <div>• বান্ডেল খরচ ➜ <b className="amber">−বিকাশ লাভ থেকে বাদ</b></div>
           </div>
         </div>
       </div>
@@ -2018,10 +2015,10 @@ export default function BkashPage() {
 
             <form className="form-grid mt8" onSubmit={handleSaveDailyHomeCash}>
               <div style={{ gridColumn: '1 / -1', background: '#eff6ff', padding: '10px 14px', borderRadius: 8, fontSize: 13, color: '#1e40af' }}>
-                বর্তমান বাড়ি থেকে আনা ক্যাশ: <b>{taka(cashSummary.today?.todayCapitalFromHome ?? cashSummary.capitalFromHome ?? 0)}</b>
+                আজকের বর্তমান আনা ক্যাশ: <b>{taka(bkashDrawer.todayCapital)}</b>
                 <br />
                 <span style={{ fontSize: 11.5, color: '#3b82f6' }}>
-                  প্রতিদিনের আনা টাকা সরাসরি পরিবর্তন করতে পারেন। এটি আজকের ক্যাশে সেট হয়ে যাবে।
+                  প্রতিদিন নতুন করে সেট বা পরিবর্তন করতে পারেন — আগের দিনের কোনো ডাটা ধরে রাখা হবে না।
                 </span>
               </div>
 

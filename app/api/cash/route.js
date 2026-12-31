@@ -66,9 +66,12 @@ export async function GET() {
     .filter((l) => isCashStock(l) && new Date(l.date) >= startOfToday)
     .reduce((a, l) => a + (l.qtyAdded * l.buyPrice), 0);
 
-  // Drawer 1 Balance:
-  // Starts fresh with today's home capital:
-  const drawer1Balance = todayCapitalFromHome + todayBkashCashIn - todayBkashCashOut - todayStockPurchaseCash - todayBundleCashOut;
+  // Pure bKash Separate Cash Cycle (বাড়ি থেকে আনা ক্যাশ -> ব্যালেন্স -> আবার ক্যাশ)
+  // নিয়ম: প্রতিদিন নতুন করে আজকের আনা ক্যাশ দিয়ে শুরু হবে, আগের কোনো ডাটা ধরে রাখবে না।
+  const bkashCashBalance = todayCapitalFromHome + todayBkashCashIn - todayBkashCashOut - todayBundleCashOut;
+
+  // Drawer 1 Balance (bKash + wholesale purchases for Cash page):
+  const drawer1Balance = bkashCashBalance - todayStockPurchaseCash;
 
 
   // ==========================================
@@ -145,6 +148,14 @@ export async function GET() {
   const todayNetCashFlow = todayCashIn - todayCashOut;
 
   return NextResponse.json({
+    bkashDrawer: {
+      name: 'বিকাশের আলাদা ক্যাশ (আজকের হিসাব)',
+      todayCapital: todayCapitalFromHome,
+      bkashCashIn: todayBkashCashIn,
+      bkashCashOut: todayBkashCashOut,
+      bundlePurchases: todayBundleCashOut,
+      balance: bkashCashBalance,
+    },
     drawer1: {
       name: 'বিকাশ ও মাল কেনার ক্যাশ',
       todayCapital: todayCapitalFromHome,
@@ -236,29 +247,38 @@ export async function PUT(req) {
   const now = new Date();
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 
-  // Action: set_daily_home_capital (sets today's home cash directly for Drawer 1)
+  // Action: set_daily_home_capital (sets today's home cash directly — replaces any extra rows from today)
   if (action === 'set_daily_home_capital') {
     const amt = Number(amount);
     if (isNaN(amt) || amt < 0) {
       return NextResponse.json({ error: 'সঠিক টাকার পরিমাণ দিন' }, { status: 400 });
     }
 
-    const todayHomeTx = await CashTransaction.findOne({
+    const todayHomeRows = await CashTransaction.find({
       type: 'in',
       source: 'home_capital',
       date: { $gte: startOfToday },
-    });
+    }).sort({ date: -1 });
 
-    if (todayHomeTx) {
-      todayHomeTx.amount = amt;
-      if (description !== undefined) todayHomeTx.description = description.trim();
-      await todayHomeTx.save();
-      return NextResponse.json({ transaction: todayHomeTx, updated: true });
+    if (todayHomeRows.length > 0) {
+      const primary = todayHomeRows[0];
+      primary.amount = amt;
+      if (description !== undefined) primary.description = description.trim();
+      await primary.save();
+
+      // Remove any duplicate home_capital rows added earlier today so data never accumulates
+      if (todayHomeRows.length > 1) {
+        for (let i = 1; i < todayHomeRows.length; i++) {
+          await CashTransaction.findByIdAndDelete(todayHomeRows[i]._id);
+        }
+      }
+
+      return NextResponse.json({ transaction: primary, updated: true });
     } else {
       const newTx = await CashTransaction.create({
         type: 'in',
         source: 'home_capital',
-        category: 'বাড়ি থেকে আনা (বিকাশ ও মাল কেনা)',
+        category: 'বাড়ি থেকে আনা (বিকাশ ক্যাশ)',
         amount: amt,
         description: description?.trim() || 'আজকে বাড়ি থেকে আনা ক্যাশ',
         date: new Date(),
