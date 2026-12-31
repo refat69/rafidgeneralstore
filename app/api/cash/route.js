@@ -92,11 +92,15 @@ export async function GET() {
     .filter((s) => (s.paymentMethod === 'cash' || s.paymentMethod === 'both') && new Date(s.date) >= startOfToday)
     .reduce((a, s) => a + (s.paidAmount || 0), 0);
 
-  // Recharge Cash In (মোবাইল রিচার্জে কাস্টমার থেকে নগদ ক্যাশ গ্রহণ)
-  const rechargeCash = recharges.reduce((a, r) => a + (r.amount || 0), 0);
+  // Recharge Cash In (শুধু নগদে পাওয়া রিচার্জ টাকা; বাকি রিচার্জ ক্যাশবাক্সে যোগ হবে না)
+  const getRechargeCash = (r) =>
+    r.isBaki || typeof r.paidAmount === 'number'
+      ? Number(r.paidAmount) || 0
+      : Number(r.amount) || 0;
+  const rechargeCash = recharges.reduce((a, r) => a + getRechargeCash(r), 0);
   const todayRechargeCash = recharges
     .filter((r) => new Date(r.date) >= startOfToday)
-    .reduce((a, r) => a + (r.amount || 0), 0);
+    .reduce((a, r) => a + getRechargeCash(r), 0);
 
   // Daily shop expenses in cash (দোকানের সাধারণ নগদ খরচ)
   const expensesCash = expenses

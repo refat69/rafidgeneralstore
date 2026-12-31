@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { taka } from '@/lib/money';
 import toast from 'react-hot-toast';
+import SaleReceiptModal from '@/components/SaleReceiptModal';
+import { formatBnDate } from '@/lib/messaging';
 
 export default function SalesHistoryPage() {
   const [sales, setSales] = useState([]);
@@ -16,9 +18,16 @@ export default function SalesHistoryPage() {
 
   // Selected sale modal
   const [selectedSale, setSelectedSale] = useState(null);
+  const [shopName, setShopName] = useState('রাফিদ জেনারেল স্টোর');
 
   useEffect(() => {
     fetchSales();
+    fetch('/api/auth/me')
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.user?.shopName) setShopName(d.user.shopName);
+      })
+      .catch(() => {});
   }, []);
 
   function fetchSales() {
@@ -280,9 +289,23 @@ export default function SalesHistoryPage() {
                       </td>
                       <td>
                         {s.dueAmount > 0 ? (
-                          <span className="badge red" style={{ fontWeight: 'bold' }}>
-                            বাকি: {taka(s.dueAmount)}
-                          </span>
+                          <div>
+                            <span className="badge red" style={{ fontWeight: 'bold' }}>
+                              বাকি: {taka(s.dueAmount)}
+                            </span>
+                            {s.dueDate && (
+                              <div
+                                style={{
+                                  fontSize: 11,
+                                  marginTop: 3,
+                                  fontWeight: 600,
+                                  color: new Date(s.dueDate) < new Date() ? '#b91c1c' : '#92400e',
+                                }}
+                              >
+                                📅 {formatBnDate(s.dueDate)}
+                              </div>
+                            )}
+                          </div>
                         ) : (
                           <span className="badge green">পরিশোধিত</span>
                         )}
@@ -309,13 +332,13 @@ export default function SalesHistoryPage() {
 
                       {/* Actions */}
                       <td>
-                        <div className="flex gap4">
+                        <div className="flex" style={{ gap: 6 }}>
                           <button
-                            className="btn sm gray"
-                            title="ইনভয়েস/রসিদ দেখুন"
+                            className="btn sm blue"
+                            title="PDF রশিদ ও WhatsApp/imo/SMS মেসেজ"
                             onClick={() => setSelectedSale(s)}
                           >
-                            👁️ রসিদ
+                            🧾 রশিদ / PDF
                           </button>
                           <button
                             className="btn sm red"
@@ -335,99 +358,13 @@ export default function SalesHistoryPage() {
         </div>
       </div>
 
-      {/* Sale Detail Invoice Modal */}
+      {/* Sale Detail Invoice / PDF & WhatsApp / imo / SMS Modal */}
       {selectedSale && (
-        <div
-          style={{
-            position: 'fixed',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            backgroundColor: 'rgba(0,0,0,0.5)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 9999,
-            padding: '16px',
-          }}
-          onClick={() => setSelectedSale(null)}
-        >
-          <div
-            className="card"
-            style={{
-              maxWidth: '500px',
-              width: '100%',
-              backgroundColor: '#fff',
-              borderRadius: '12px',
-              boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1)',
-              padding: '24px',
-              maxHeight: '90vh',
-              overflowY: 'auto',
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex between align-center mb">
-              <h3 style={{ margin: 0 }}>🧾 বিক্রির মেমো / মেমো ডিটেইলস</h3>
-              <button
-                className="btn sm gray"
-                style={{ borderRadius: '50%', padding: '4px 8px' }}
-                onClick={() => setSelectedSale(null)}
-              >
-                ✕
-              </button>
-            </div>
-
-            <div style={{ fontSize: '13px', background: '#f8fafc', padding: '12px', borderRadius: '8px', marginBottom: '16px' }}>
-              <div><b>তারিখ:</b> {new Date(selectedSale.date).toLocaleString('bn-BD')}</div>
-              <div><b>গ্রাহক:</b> {selectedSale.customerName || 'ক্যাশ ক্রেতা'}</div>
-              {selectedSale.customerPhone && <div><b>ফোন:</b> {selectedSale.customerPhone}</div>}
-              <div><b>পেমেন্ট মেথড:</b> {selectedSale.paymentMethod === 'bkash' ? 'bKash' : selectedSale.paymentMethod === 'both' ? 'নগদ + bKash' : 'নগদ (Cash)'}</div>
-              {selectedSale.note && <div><b>নোট:</b> {selectedSale.note}</div>}
-            </div>
-
-            <h4 style={{ margin: '8px 0' }}>🛒 পণ্যের তালিকা:</h4>
-            <div className="table-wrap mb">
-              <table style={{ fontSize: '13px' }}>
-                <thead>
-                  <tr>
-                    <th>পণ্য</th>
-                    <th>দর</th>
-                    <th>পরিমাণ</th>
-                    <th>মোট</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(selectedSale.items || []).map((it, i) => (
-                    <tr key={i}>
-                      <td>{it.name}</td>
-                      <td>{taka(it.price)}</td>
-                      <td><b>{it.qty}</b></td>
-                      <td>{taka(it.total)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            <div style={{ borderTop: '2px dashed var(--border)', paddingTop: '12px', display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '14px' }}>
-              <div className="flex between"><span>সাবটোটাল:</span><span>{taka((selectedSale.totalAmount || 0) + (selectedSale.discount || 0))}</span></div>
-              {selectedSale.discount > 0 && <div className="flex between green"><span>ডিসকাউন্ট:</span><span>-{taka(selectedSale.discount)}</span></div>}
-              <div className="flex between" style={{ fontWeight: 'bold', fontSize: '16px' }}><span>সর্বমোট:</span><span>{taka(selectedSale.totalAmount)}</span></div>
-              <div className="flex between green"><span>প্রদত্ত টাকা:</span><span>{taka(selectedSale.paidAmount)}</span></div>
-              <div className="flex between red"><span>বাকি (Due):</span><span>{taka(selectedSale.dueAmount)}</span></div>
-            </div>
-
-            <div className="mt" style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-              <button className="btn gray" onClick={() => setSelectedSale(null)}>
-                বন্ধ করুন
-              </button>
-              <button className="btn blue" onClick={() => window.print()}>
-                🖨️ প্রিন্ট করুন
-              </button>
-            </div>
-          </div>
-        </div>
+        <SaleReceiptModal
+          sale={selectedSale}
+          shopName={shopName}
+          onClose={() => setSelectedSale(null)}
+        />
       )}
     </div>
   );

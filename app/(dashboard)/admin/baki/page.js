@@ -4,6 +4,12 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { taka, num } from '@/lib/money';
 import toast from 'react-hot-toast';
+import {
+  buildBakiReminderMessage,
+  formatBnDate,
+  getSmsUrl,
+  getWhatsAppUrl,
+} from '@/lib/messaging';
 
 export default function BakiPage() {
   const [baki, setBaki] = useState([]);
@@ -27,12 +33,24 @@ export default function BakiPage() {
   // Custom Digital Payment Modal State
   const [collectModal, setCollectModal] = useState({ open: false, customerName: '', amount: '', id: null, isModalContext: false });
 
+  // Reminder Message Modal (WhatsApp / imo / SMS)
+  const [msgModalBaki, setMsgModalBaki] = useState(null);
+  const [shopName, setShopName] = useState('রাফিদ জেনারেল স্টোর');
+
   // New Baki Form State inside Profile Modal
   const [newBakiForm, setNewBakiForm] = useState({ amount: '', note: '' });
   const [bakiMsg, setBakiMsg] = useState(null);
   const [savingBaki, setSavingBaki] = useState(false);
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    load();
+    fetch('/api/auth/me')
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.user?.shopName) setShopName(d.user.shopName);
+      })
+      .catch(() => {});
+  }, []);
   
   function load() { 
     fetch('/api/baki')
@@ -209,8 +227,9 @@ export default function BakiPage() {
     if (!query) return true;
     const nameMatch = normalizeText(b.customerName).includes(query);
     const phoneMatch = normalizeText(b.customerPhone).includes(query);
+    const addressMatch = normalizeText(b.customerAddress).includes(query);
     const noteMatch = normalizeText(b.note).includes(query);
-    return nameMatch || phoneMatch || noteMatch;
+    return nameMatch || phoneMatch || addressMatch || noteMatch;
   });
 
   return (
@@ -346,13 +365,28 @@ export default function BakiPage() {
                         {b.customerName}
                       </b>
                       <div className="muted" style={{ fontSize: 12 }}>{b.customerPhone}</div>
+                      {b.customerAddress && (
+                        <div className="muted" style={{ fontSize: 11 }}>📍 {b.customerAddress}</div>
+                      )}
+                      {b.dueDate && b.amount > 0 && (
+                        <div
+                          style={{
+                            fontSize: 11,
+                            fontWeight: 600,
+                            marginTop: 2,
+                            color: new Date(b.dueDate) < new Date() ? '#b91c1c' : '#92400e',
+                          }}
+                        >
+                          📅 কবে দিবে: {formatBnDate(b.dueDate)}
+                        </div>
+                      )}
                     </td>
                     <td className={b.amount > 0 ? 'amber' : 'red'}>
                       <b>{b.amount > 0 ? taka(b.amount) : '−' + taka(-b.amount)}</b>
                     </td>
                     <td className="muted">{b.note}</td>
                     <td>
-                      <div style={{ display: 'flex', gap: 6 }}>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                         <button 
                           className="btn sm" 
                           onClick={() => openCustomerProfile(b.customerName)}
@@ -360,6 +394,16 @@ export default function BakiPage() {
                         >
                           👁️
                         </button>
+                        {b.amount > 0 && (
+                          <button
+                            className="btn sm"
+                            style={{ background: '#25D366', color: '#fff' }}
+                            onClick={() => setMsgModalBaki(b)}
+                            title="WhatsApp / imo / SMS তাগাদা মেসেজ পাঠান"
+                          >
+                            💬
+                          </button>
+                        )}
                         {b.amount > 0 && <button className="btn sm green" onClick={() => openCollectModal(b.customerName, b._id, false)}>জমা</button>}
                         <button className="btn sm red" onClick={() => remove(b._id)}>🗑</button>
                       </div>
@@ -396,6 +440,94 @@ export default function BakiPage() {
           </div>
         </div>
       </div>
+
+      {/* Reminder Message Modal (WhatsApp / imo / SMS / Copy) */}
+      {msgModalBaki && (() => {
+        const reminderText = buildBakiReminderMessage(msgModalBaki, shopName);
+        return (
+          <div className="modal-backdrop" style={{ zIndex: 1200 }} onClick={() => setMsgModalBaki(null)}>
+            <div className="modal-container" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
+              <div className="modal-header" style={{ background: '#f8fafc', padding: '16px 20px' }}>
+                <h3 style={{ margin: 0, fontSize: 17 }}>💬 বাকি তাগাদা মেসেজ পাঠান</h3>
+                <button
+                  type="button"
+                  className="btn sm red"
+                  onClick={() => setMsgModalBaki(null)}
+                  style={{ padding: '4px 8px', borderRadius: '50%' }}
+                >
+                  ✕
+                </button>
+              </div>
+              <div style={{ padding: 18, display: 'grid', gap: 12 }}>
+                <div style={{ background: '#f1f5f9', borderRadius: 8, padding: '10px 12px', fontSize: 13 }}>
+                  <div><b>গ্রাহক:</b> {msgModalBaki.customerName}</div>
+                  {msgModalBaki.customerPhone && <div><b>ফোন:</b> {msgModalBaki.customerPhone}</div>}
+                  <div><b>বাকি:</b> <b className="red">{taka(msgModalBaki.amount)}</b></div>
+                  {msgModalBaki.dueDate && <div><b>কবে দিবে:</b> 📅 {formatBnDate(msgModalBaki.dueDate)}</div>}
+                </div>
+
+                <textarea
+                  readOnly
+                  rows={6}
+                  value={reminderText}
+                  style={{ width: '100%', fontSize: 12.5, background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: 8, padding: 10 }}
+                />
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn sm"
+                    style={{ background: '#25D366', color: '#fff', fontWeight: 'bold' }}
+                    onClick={() => window.open(getWhatsAppUrl(msgModalBaki.customerPhone, reminderText), '_blank', 'noopener,noreferrer')}
+                  >
+                    📲 WhatsApp
+                  </button>
+                  <button
+                    type="button"
+                    className="btn sm"
+                    style={{ background: '#0ea5e9', color: '#fff', fontWeight: 'bold' }}
+                    onClick={() => {
+                      window.location.href = getSmsUrl(msgModalBaki.customerPhone, reminderText);
+                    }}
+                  >
+                    💬 SMS (নম্বরে)
+                  </button>
+                  <button
+                    type="button"
+                    className="btn sm"
+                    style={{ background: '#7c3aed', color: '#fff', fontWeight: 'bold' }}
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(reminderText);
+                        toast.success('📋 মেসেজ কপি হয়েছে! imo-তে পেস্ট করুন');
+                      } catch {
+                        toast.error('কপি করা যায়নি');
+                      }
+                      window.location.href = 'imo://';
+                    }}
+                  >
+                    💜 imo (কপি+খুলুন)
+                  </button>
+                  <button
+                    type="button"
+                    className="btn sm gray"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(reminderText);
+                        toast.success('📋 মেসেজ কপি হয়েছে!');
+                      } catch {
+                        toast.error('কপি করা যায়নি');
+                      }
+                    }}
+                  >
+                    📋 কপি করুন
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Custom Digital Payment Collection Popup Modal */}
       {collectModal.open && (

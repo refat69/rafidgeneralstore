@@ -17,6 +17,8 @@ export async function GET() {
         _id: b._id,
         customerName: b.customerName,
         customerPhone: b.customerPhone || '',
+        customerAddress: b.customerAddress || '',
+        dueDate: b.dueDate || null,
         amount: b.amount,
         notes: b.note ? [b.note] : [],
         date: b.date,
@@ -27,6 +29,14 @@ export async function GET() {
       existing.amount += b.amount;
       if (b.customerPhone && !existing.customerPhone) {
         existing.customerPhone = b.customerPhone;
+      }
+      if (b.customerAddress && !existing.customerAddress) {
+        existing.customerAddress = b.customerAddress;
+      }
+      if (b.dueDate) {
+        if (!existing.dueDate || new Date(b.dueDate) < new Date(existing.dueDate)) {
+          existing.dueDate = b.dueDate;
+        }
       }
       if (b.note) {
         existing.notes.push(b.note);
@@ -50,6 +60,8 @@ export async function POST(req) {
   const b = await Baki.create({
     customerName: body.customerName,
     customerPhone: body.customerPhone || '',
+    customerAddress: body.customerAddress || '',
+    dueDate: body.dueDate ? new Date(body.dueDate) : null,
     amount: Number(body.amount) || 0,
     note: body.note || '',
   });

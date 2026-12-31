@@ -16,10 +16,40 @@ export async function POST(req) {
   if (!getSessionUserId()) return NextResponse.json({ error: 'না' }, { status: 401 });
   await connectDB();
   const body = await req.json();
-  const { items, discount = 0, paidAmount, paymentMethod = 'cash', customerName = '', customerPhone = '', note = '' } = body;
+  const {
+    items,
+    discount = 0,
+    paidAmount,
+    paymentMethod = 'cash',
+    customerName = '',
+    customerPhone = '',
+    dueDate = '',
+    note = '',
+  } = body;
 
   if (!items || items.length === 0) {
     return NextResponse.json({ error: 'অন্তত একটি পণ্য দিন' }, { status: 400 });
+  }
+
+  // Pre-validate required Baki fields BEFORE reducing stock or creating records!
+  const previewTotal = items.reduce((acc, it) => acc + (Number(it.qty) || 1) * (Number(it.price) || 0), 0);
+  const disc = Number(discount) || 0;
+  const previewGrandTotal = Math.max(0, previewTotal - disc);
+  const paid = Number(paidAmount) || 0;
+  const previewDue = Math.max(0, previewGrandTotal - paid);
+
+  const cleanName = String(customerName || '').trim();
+  const cleanPhone = String(customerPhone || '').trim();
+  const parsedDueDate = dueDate ? new Date(dueDate) : null;
+  const validDueDate = parsedDueDate && !isNaN(parsedDueDate.getTime()) ? parsedDueDate : null;
+
+  if (previewDue > 0) {
+    if (!cleanName || !cleanPhone || !validDueDate) {
+      return NextResponse.json(
+        { error: 'বাকি থাকলে গ্রাহকের নাম, মোবাইল নম্বর এবং কবে দিবে (তারিখ) অবশ্যই দিতে হবে!' },
+        { status: 400 }
+      );
+    }
   }
 
   const saleItems = [];
@@ -72,10 +102,22 @@ export async function POST(req) {
     await Product.findByIdAndUpdate(product._id, { $inc: { stockQty: -qty } });
   }
 
-  const disc = Number(discount) || 0;
   const grandTotal = Math.max(0, total - disc);
-  const paid = Number(paidAmount) || 0;
   const due = Math.max(0, grandTotal - paid);
+
+  // Create Baki entry first if due > 0 (also keeps linked bakiId on Sale)
+  let bakiId = '';
+  if (due > 0) {
+    const dueStr = validDueDate ? validDueDate.toLocaleDateString('bn-BD') : '';
+    const bakiDoc = await Baki.create({
+      customerName: cleanName || 'অজানা গ্রাহক',
+      customerPhone: cleanPhone,
+      dueDate: validDueDate,
+      amount: due,
+      note: dueStr ? `বিক্রয় থেকে বাকি • কবে দিবে: ${dueStr}` : 'বিক্রয় থেকে বাকি',
+    });
+    bakiId = String(bakiDoc._id);
+  }
 
   const sale = await Sale.create({
     items: saleItems,
@@ -84,35 +126,33 @@ export async function POST(req) {
     paidAmount: paid,
     dueAmount: due,
     paymentMethod,
-    customerName,
-    customerPhone,
+    customerName: cleanName,
+    customerPhone: cleanPhone,
+    dueDate: due > 0 ? validDueDate : null,
+    bakiId,
     note,
   });
 
   // Auto-add customer to Customer table if name is provided
-  if (customerName && customerName.trim()) {
-    const trimmedName = customerName.trim();
-    const existing = await Customer.findOne({ name: trimmedName });
+  if (cleanName) {
+    const existing = await Customer.findOne({ name: cleanName });
     if (!existing) {
       await Customer.create({
-        name: trimmedName,
-        phone: customerPhone ? customerPhone.trim() : ''
+        name: cleanName,
+        phone: cleanPhone,
       });
+    } else if (cleanPhone && !existing.phone) {
+      existing.phone = cleanPhone;
+      await existing.save();
     }
   }
 
   // bKash ledger if paid via bkash
   if (paymentMethod === 'bkash' && paid > 0) {
-    await Bkash.create({ type: 'income', description: `বিক্রয় - ${customerName || 'ক্যাশ'}`, amount: paid, ref: 'sale' });
+    await Bkash.create({ type: 'income', description: `বিক্রয় - ${cleanName || 'ক্যাশ'}`, amount: paid, ref: 'sale' });
   }
   if (paymentMethod === 'both' && paid > 0) {
-    // approximate: treat paid as bkash income note
-    await Bkash.create({ type: 'income', description: `বিক্রয় (আংশিক) - ${customerName || 'ক্যাশ'}`, amount: paid, ref: 'sale' });
-  }
-
-  // Baki if due
-  if (due > 0) {
-    await Baki.create({ customerName: customerName || 'অজানা গ্রাহক', customerPhone, amount: due, note: 'বিক্রয় থেকে বাকি' });
+    await Bkash.create({ type: 'income', description: `বিক্রয় (আংশিক) - ${cleanName || 'ক্যাশ'}`, amount: paid, ref: 'sale' });
   }
 
   return NextResponse.json({ sale }, { status: 201 });
@@ -136,6 +176,12 @@ export async function DELETE(req) {
         await Product.findByIdAndUpdate(item.productId, { $inc: { stockQty: item.qty } });
       }
     }
+  }
+
+  if (sale.bakiId) {
+    try {
+      await Baki.findByIdAndDelete(sale.bakiId);
+    } catch (_) {}
   }
 
   await Sale.findByIdAndDelete(id);

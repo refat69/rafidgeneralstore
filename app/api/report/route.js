@@ -19,9 +19,14 @@ export async function GET() {
 
   const productSales = sales.reduce((a, s) => a + s.totalAmount, 0);
   const rechargeSales = recharges.reduce((a, r) => a + (r.amount || 0), 0);
+  const rechargePaid = recharges.reduce(
+    (a, r) => a + (r.isBaki || typeof r.paidAmount === 'number' ? (Number(r.paidAmount) || 0) : (Number(r.amount) || 0)),
+    0
+  );
+  const rechargeDue = recharges.reduce((a, r) => a + (Number(r.dueAmount) || 0), 0);
   const totalSales = productSales + rechargeSales;
-  const totalPaid = sales.reduce((a, s) => a + s.paidAmount, 0) + rechargeSales;
-  const totalDue = sales.reduce((a, s) => a + s.dueAmount, 0);
+  const totalPaid = sales.reduce((a, s) => a + s.paidAmount, 0) + rechargePaid;
+  const totalDue = sales.reduce((a, s) => a + s.dueAmount, 0) + rechargeDue;
   const totalExpense = expenses.reduce((a, e) => a + e.amount, 0);
   const bkashProfit = bkash.reduce((a, t) => a + (t.profit || 0), 0);
   const rechargeProfit = recharges.reduce((a, r) => a + (r.commission || 0), 0);

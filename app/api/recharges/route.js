@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { connectDB } from '@/lib/db';
-import { Recharge, RechargeBalance, RechargeLoad } from '@/lib/models';
+import { Recharge, RechargeBalance, RechargeLoad, Baki, Customer } from '@/lib/models';
 import { getSessionUserId } from '@/lib/auth';
 
 const OPERATORS = ['GP', 'Robi', 'Banglalink', 'Airtel', 'Teletalk'];
@@ -41,6 +41,7 @@ export async function GET() {
   const todayRecharges = recharges.filter((r) => new Date(r.date) >= startOfToday);
   const todayRechargeAmount = round2(todayRecharges.reduce((a, r) => a + (Number(r.amount) || 0), 0));
   const todayCommission = round2(todayRecharges.reduce((a, r) => a + (Number(r.commission) || 0), 0));
+  const todayDue = round2(todayRecharges.reduce((a, r) => a + (Number(r.dueAmount) || 0), 0));
 
   return NextResponse.json({
     recharges,
@@ -51,6 +52,7 @@ export async function GET() {
       count: todayRecharges.length,
       amount: todayRechargeAmount,
       commission: todayCommission,
+      due: todayDue,
     },
   });
 }
@@ -121,7 +123,20 @@ export async function POST(req) {
 
   // 3. Customer Recharge: deduct recharge amount, add profit/commission RIGHT BACK into balance!
   //    newBalance = oldBalance - amount + commission
-  const { phone = '', operator, rechargeType = 'regular', amount, commission } = body;
+  //    If paymentMethod === 'baki', customerName + customerPhone + customerAddress are STRICTLY required!
+  const {
+    phone = '',
+    operator,
+    rechargeType = 'regular',
+    amount,
+    commission,
+    paymentMethod = 'cash',
+    paidAmount,
+    customerName = '',
+    customerPhone = '',
+    customerAddress = '',
+    note = '',
+  } = body;
 
   if (!operator || !amount) {
     return NextResponse.json({ error: 'সকল তথ্য প্রদান করুন' }, { status: 400 });
@@ -130,6 +145,35 @@ export async function POST(req) {
   const amt = round2(amount);
   if (amt <= 0) {
     return NextResponse.json({ error: 'সঠিক রিচার্জ পরিমাণ দিন' }, { status: 400 });
+  }
+
+  const isBaki = paymentMethod === 'baki';
+  const cleanName = String(customerName || '').trim();
+  const cleanCustPhone = String(customerPhone || phone || '').trim();
+  const cleanAddress = String(customerAddress || '').trim();
+  const cleanNote = String(note || '').trim();
+
+  if (isBaki) {
+    if (!cleanName || !cleanCustPhone || !cleanAddress) {
+      return NextResponse.json(
+        { error: 'বাকি দিতে হলে গ্রাহকের নাম, ফোন নম্বর এবং ঠিকানা (Address) অবশ্যই দিতে হবে!' },
+        { status: 400 }
+      );
+    }
+  }
+
+  let finalPaid = amt;
+  let finalDue = 0;
+  if (isBaki) {
+    const rawPaid = paidAmount !== undefined && paidAmount !== '' ? Number(paidAmount) : 0;
+    if (isNaN(rawPaid) || rawPaid < 0) {
+      return NextResponse.json({ error: 'সঠিক জমা টাকার পরিমাণ দিন' }, { status: 400 });
+    }
+    finalPaid = round2(Math.min(amt, rawPaid));
+    finalDue = round2(Math.max(0, amt - finalPaid));
+    if (finalDue <= 0) {
+      return NextResponse.json({ error: 'বাকি দিতে হলে জমার টাকা রিচার্জের চেয়ে কম হতে হবে' }, { status: 400 });
+    }
   }
 
   const comm =
@@ -142,13 +186,58 @@ export async function POST(req) {
   balDoc.balance = newBalance;
   await balDoc.save();
 
+  // Create linked Baki entry & ensure Customer exists when recharge is on baki
+  let bakiId = '';
+  if (isBaki && finalDue > 0) {
+    const bakiNoteParts = [
+      `রিচার্জ বাকি (${operator}${phone ? ' - ' + String(phone).trim() : ''})`,
+      `ঠিকানা: ${cleanAddress}`,
+    ];
+    if (finalPaid > 0) bakiNoteParts.push(`জমা: ৳${finalPaid}`);
+    if (cleanNote) bakiNoteParts.push(cleanNote);
+
+    const bakiDoc = await Baki.create({
+      customerName: cleanName,
+      customerPhone: cleanCustPhone,
+      customerAddress: cleanAddress,
+      amount: finalDue,
+      note: bakiNoteParts.join(' • '),
+      date: new Date(),
+    });
+    bakiId = String(bakiDoc._id);
+
+    // Ensure customer exists in Customers directory for profile view
+    try {
+      const existingCustomer = await Customer.findOne({
+        name: new RegExp(`^${cleanName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'),
+      });
+      if (!existingCustomer) {
+        await Customer.create({ name: cleanName, phone: cleanCustPhone });
+      } else if (cleanCustPhone && !existingCustomer.phone) {
+        existingCustomer.phone = cleanCustPhone;
+        await existingCustomer.save();
+      }
+    } catch (_) {
+      // Non-fatal if customer lookup fails
+    }
+  }
+
   const rec = await Recharge.create({
-    phone: phone ? String(phone).trim() : '',
+    phone: phone ? String(phone).trim() : (isBaki ? cleanCustPhone : ''),
     operator,
     rechargeType,
     amount: amt,
     commission: comm,
     balanceAfter: newBalance,
+    paymentMethod: isBaki ? 'baki' : 'cash',
+    isBaki,
+    paidAmount: finalPaid,
+    dueAmount: finalDue,
+    customerName: isBaki ? cleanName : '',
+    customerPhone: isBaki ? cleanCustPhone : '',
+    customerAddress: isBaki ? cleanAddress : '',
+    bakiId,
+    note: cleanNote,
   });
 
   return NextResponse.json({ recharge: rec, balance: balDoc }, { status: 201 });
@@ -170,6 +259,12 @@ export async function DELETE(req) {
     const balDoc = await getOrCreateBalance(rec.operator);
     balDoc.balance = round2((Number(balDoc.balance) || 0) + (Number(rec.amount) || 0) - (Number(rec.commission) || 0));
     await balDoc.save();
+
+    if (rec.bakiId) {
+      try {
+        await Baki.findByIdAndDelete(rec.bakiId);
+      } catch (_) {}
+    }
 
     await Recharge.findByIdAndDelete(id);
     return NextResponse.json({ ok: true, balance: balDoc });

@@ -4,6 +4,7 @@ import { useEffect, useState, useMemo } from 'react';
 import Link from 'next/link';
 import { taka, num } from '@/lib/money';
 import toast from 'react-hot-toast';
+import SaleReceiptModal from '@/components/SaleReceiptModal';
 
 export default function SellPage() {
   // Wizard Step: 1 = Product Selection & Cart, 2 = Customer & Payment Checkout
@@ -17,7 +18,10 @@ export default function SellPage() {
   const [paymentMethod, setPaymentMethod] = useState('cash');
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
+  const [dueDate, setDueDate] = useState('');
   const [discount, setDiscount] = useState('');
+  const [receiptSale, setReceiptSale] = useState(null);
+  const [shopName, setShopName] = useState('রাফিদ জেনারেল স্টোর');
   const [loading, setLoading] = useState(false);
   const [sales, setSales] = useState([]);
   const [customers, setCustomers] = useState([]);
@@ -67,6 +71,12 @@ export default function SellPage() {
     loadCustomers();
     loadBaki();
     loadSales();
+    fetch('/api/auth/me')
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.user?.shopName) setShopName(d.user.shopName);
+      })
+      .catch(() => {});
   }, []);
 
   function loadProducts() {
@@ -545,11 +555,27 @@ export default function SellPage() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
+  function setQuickDueDate(daysFromNow) {
+    const d = new Date();
+    d.setDate(d.getDate() + daysFromNow);
+    const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    setDueDate(iso);
+  }
+
   async function submit() {
     if (cart.length === 0) {
       toast.error('অন্তত একটি পণ্য নির্বাচন করুন');
       return;
     }
+
+    // Strict Baki validation: if due > 0, name + mobile + dueDate are ALL required!
+    if (due > 0) {
+      if (!customerName.trim() || !customerPhone.trim() || !dueDate) {
+        toast.error('⚠️ বাকি থাকলে গ্রাহকের নাম, মোবাইল নম্বর এবং কবে দিবে (তারিখ) অবশ্যই দিতে হবে!');
+        return;
+      }
+    }
+
     setLoading(true);
     const res = await fetch('/api/sales', {
       method: 'POST',
@@ -570,6 +596,7 @@ export default function SellPage() {
         paymentMethod,
         customerName: customerName.trim(),
         customerPhone: customerPhone.trim(),
+        dueDate: due > 0 ? dueDate : '',
       }),
     });
     const data = await res.json();
@@ -579,11 +606,15 @@ export default function SellPage() {
       return;
     }
     toast.success('✅ বিক্রি সফল হয়েছে!');
+    if (data.sale) {
+      setReceiptSale(data.sale);
+    }
     setCart([]);
     setPaidAmount('');
     setDiscount('');
     setCustomerName('');
     setCustomerPhone('');
+    setDueDate('');
     setCurrentStep(1);
     loadSales();
     loadProducts();
@@ -1255,7 +1286,9 @@ export default function SellPage() {
             <div className="form-grid" style={{ gap: 12 }}>
               {/* Customer Name */}
               <div style={{ position: 'relative' }}>
-                <label style={{ fontSize: 13, fontWeight: 'bold' }}>গ্রাহকের নাম (ঐচ্ছিক)</label>
+                <label style={{ fontSize: 13, fontWeight: 'bold', color: due > 0 ? '#991b1b' : undefined }}>
+                  {due > 0 ? 'গ্রাহকের নাম * (বাকির জন্য আবশ্যক)' : 'গ্রাহকের নাম (ঐচ্ছিক)'}
+                </label>
                 <div style={{ position: 'relative' }}>
                   <input
                     value={customerName}
@@ -1363,11 +1396,14 @@ export default function SellPage() {
               {/* Customer Phone & Payment Method */}
               <div className="grid cols-2" style={{ gap: 12 }}>
                 <div>
-                  <label style={{ fontSize: 13, fontWeight: 'bold' }}>মোবাইল নম্বর (ঐচ্ছিক)</label>
+                  <label style={{ fontSize: 13, fontWeight: 'bold', color: due > 0 ? '#991b1b' : undefined }}>
+                    {due > 0 ? 'মোবাইল নম্বর * (বাকির জন্য আবশ্যক)' : 'মোবাইল নম্বর (ঐচ্ছিক)'}
+                  </label>
                   <input
                     value={customerPhone}
                     onChange={(e) => setCustomerPhone(e.target.value)}
                     placeholder="01XXXXXXXXX"
+                    style={due > 0 && !customerPhone.trim() ? { borderColor: '#f87171', background: '#fff5f5' } : undefined}
                   />
                 </div>
 
@@ -1456,6 +1492,62 @@ export default function SellPage() {
                 </div>
               </div>
 
+              {/* Mandatory Due Date & Reminder Notice when Due > 0 */}
+              {due > 0 && (
+                <div
+                  style={{
+                    background: '#fef2f2',
+                    border: '1.5px solid #fca5a5',
+                    borderRadius: 10,
+                    padding: '12px 14px',
+                    display: 'grid',
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ fontSize: 12.5, fontWeight: 'bold', color: '#991b1b' }}>
+                    ⚠️ বাকি রাখতে হলে গ্রাহকের নাম, মোবাইল নম্বর এবং কবে দিবে (তারিখ) অবশ্যই দিতে হবে।
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 13, fontWeight: 'bold', color: '#7f1d1d' }}>
+                      📅 কবে টাকা দিবে (পরিশোধের তারিখ) *
+                    </label>
+                    <input
+                      type="date"
+                      value={dueDate}
+                      onChange={(e) => setDueDate(e.target.value)}
+                      required
+                      style={{
+                        background: '#fff',
+                        borderColor: dueDate ? '#16a34a' : '#f87171',
+                        fontWeight: 'bold',
+                      }}
+                    />
+                    <div className="flex" style={{ gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+                      {[
+                        { label: 'আগামীকাল', days: 1 },
+                        { label: '৩ দিন পর', days: 3 },
+                        { label: '৭ দিন পর', days: 7 },
+                        { label: '১৫ দিন পর', days: 15 },
+                        { label: '১ মাস পর', days: 30 },
+                      ].map((q) => (
+                        <button
+                          key={q.days}
+                          type="button"
+                          className="btn sm gray"
+                          style={{ padding: '3px 8px', fontSize: 11.5 }}
+                          onClick={() => setQuickDueDate(q.days)}
+                        >
+                          {q.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div style={{ fontSize: 11.5, color: '#7f1d1d' }}>
+                    💡 বিক্রি নিশ্চিত করলেই <b>PDF রশিদ</b> ও <b>WhatsApp / imo / SMS</b>-এ মেসেজ পাঠানোর অপশন খুলবে।
+                  </div>
+                </div>
+              )}
+
               {/* Confirm Sale Button */}
               <button
                 className="btn green"
@@ -1539,13 +1631,19 @@ export default function SellPage() {
                 <th>মোট</th>
                 <th>প্রদত্ত</th>
                 <th>বাকি</th>
+                <th>রশিদ</th>
               </tr>
             </thead>
             <tbody>
               {sales.slice(0, 8).map((s) => (
                 <tr key={s._id}>
                   <td>{new Date(s.date).toLocaleDateString('bn-BD')}</td>
-                  <td><b>{s.customerName || 'ক্যাশ ক্রেতা'}</b></td>
+                  <td>
+                    <b>{s.customerName || 'ক্যাশ ক্রেতা'}</b>
+                    {s.customerPhone && (
+                      <div className="muted" style={{ fontSize: 11 }}>📞 {s.customerPhone}</div>
+                    )}
+                  </td>
                   <td style={{ maxWidth: 220, whiteSpace: 'normal', fontSize: 12.5 }} className="muted">
                     {(s.items || []).map((it) => `${it.name} (${it.qty})`).join(', ')}
                   </td>
@@ -1560,13 +1658,35 @@ export default function SellPage() {
                   <td><b>{taka(s.totalAmount)}</b></td>
                   <td>{taka(s.paidAmount)}</td>
                   <td className={s.dueAmount > 0 ? 'red' : 'green'}>
-                    {s.dueAmount > 0 ? taka(s.dueAmount) : 'পরিশোধ'}
+                    {s.dueAmount > 0 ? (
+                      <div>
+                        <b>{taka(s.dueAmount)}</b>
+                        {s.dueDate && (
+                          <div style={{ fontSize: 10.5, color: '#991b1b' }}>
+                            📅 {new Date(s.dueDate).toLocaleDateString('bn-BD')}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      'পরিশোধ'
+                    )}
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      className="btn sm blue"
+                      style={{ padding: '4px 8px', fontSize: 11.5 }}
+                      onClick={() => setReceiptSale(s)}
+                      title="PDF রশিদ ও মেসেজ পাঠান"
+                    >
+                      🧾 রশিদ
+                    </button>
                   </td>
                 </tr>
               ))}
               {sales.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="empty">
+                  <td colSpan={8} className="empty">
                     কোনো বিক্রির রেকর্ড পাওয়া যায়নি
                   </td>
                 </tr>
@@ -2018,6 +2138,15 @@ export default function SellPage() {
             </form>
           </div>
         </div>
+      )}
+
+      {/* Printable PDF Receipt & WhatsApp / imo / SMS Modal */}
+      {receiptSale && (
+        <SaleReceiptModal
+          sale={receiptSale}
+          shopName={shopName}
+          onClose={() => setReceiptSale(null)}
+        />
       )}
     </div>
   );

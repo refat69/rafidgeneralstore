@@ -155,7 +155,11 @@ export async function GET() {
     .filter((s) => s.paymentMethod === 'cash' || s.paymentMethod === 'both')
     .reduce((a, s) => a + (s.paidAmount || 0), 0);
 
-  const todayRechargeCash = todayRecharges.reduce((a, r) => a + (r.amount || 0), 0);
+  const getRechargeCash = (r) =>
+    r.isBaki || typeof r.paidAmount === 'number'
+      ? Number(r.paidAmount) || 0
+      : Number(r.amount) || 0;
+  const todayRechargeCash = todayRecharges.reduce((a, r) => a + getRechargeCash(r), 0);
 
   const isWithdrawnHome = (t) =>
     t.type === 'out' &&

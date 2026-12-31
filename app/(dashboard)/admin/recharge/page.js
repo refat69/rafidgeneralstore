@@ -19,7 +19,7 @@ export default function RechargePage() {
   const [balances, setBalances] = useState([]);
   const [loads, setLoads] = useState([]);
   const [totalBalance, setTotalBalance] = useState(0);
-  const [todayStats, setTodayStats] = useState({ count: 0, amount: 0, commission: 0 });
+  const [todayStats, setTodayStats] = useState({ count: 0, amount: 0, commission: 0, due: 0 });
 
   // Recharge Form
   const [operator, setOperator] = useState('GP');
@@ -27,6 +27,12 @@ export default function RechargePage() {
   const [rechargeType, setRechargeType] = useState('regular'); // regular | package
   const [amount, setAmount] = useState('');
   const [commission, setCommission] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState('cash'); // 'cash' | 'baki'
+  const [customerName, setCustomerName] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [customerAddress, setCustomerAddress] = useState('');
+  const [bakiPaidNow, setBakiPaidNow] = useState('');
+  const [bakiNote, setBakiNote] = useState('');
   const [msg, setMsg] = useState(null);
   const [loading, setLoading] = useState(false);
 
@@ -52,7 +58,7 @@ export default function RechargePage() {
         setBalances(d.balances || []);
         setLoads(d.loads || []);
         setTotalBalance(d.totalBalance || 0);
-        setTodayStats(d.today || { count: 0, amount: 0, commission: 0 });
+        setTodayStats(d.today || { count: 0, amount: 0, commission: 0, due: 0 });
       })
       .catch(() => {});
   }
@@ -149,6 +155,27 @@ export default function RechargePage() {
       return;
     }
 
+    const isBaki = paymentMethod === 'baki';
+    const cleanName = customerName.trim();
+    const cleanCustPhone = (customerPhone || phone).trim();
+    const cleanAddress = customerAddress.trim();
+
+    if (isBaki) {
+      if (!cleanName || !cleanCustPhone || !cleanAddress) {
+        const errText = 'বাকি দিতে হলে গ্রাহকের নাম, ফোন নম্বর এবং ঠিকানা (Address) অবশ্যই দিতে হবে!';
+        setMsg({ type: 'err', text: errText });
+        toast.error(errText);
+        return;
+      }
+      const paidNowNum = bakiPaidNow !== '' ? Number(bakiPaidNow) : 0;
+      if (isNaN(paidNowNum) || paidNowNum < 0 || paidNowNum >= amt) {
+        const errText = 'বাকি দিতে হলে জমার টাকা রিচার্জের চেয়ে কম হতে হবে';
+        setMsg({ type: 'err', text: errText });
+        toast.error(errText);
+        return;
+      }
+    }
+
     setLoading(true);
     try {
       const res = await fetch('/api/recharges', {
@@ -157,10 +184,16 @@ export default function RechargePage() {
         body: JSON.stringify({
           action: 'recharge',
           operator,
-          phone: phone.trim(),
+          phone: phone.trim() || (isBaki ? cleanCustPhone : ''),
           rechargeType,
           amount: amt,
           commission: commission !== '' ? Number(commission) : round2(amt * 0.028),
+          paymentMethod,
+          paidAmount: isBaki ? (bakiPaidNow !== '' ? Number(bakiPaidNow) : 0) : amt,
+          customerName: isBaki ? cleanName : '',
+          customerPhone: isBaki ? cleanCustPhone : '',
+          customerAddress: isBaki ? cleanAddress : '',
+          note: isBaki ? bakiNote.trim() : '',
         }),
       });
       const data = await res.json();
@@ -172,12 +205,21 @@ export default function RechargePage() {
 
       const commAmt = Number(data.recharge?.commission) || 0;
       const newBal = data.balance?.balance ?? 0;
-      const okMsg = `⚡ রিচার্জ সম্পন্ন! লাভ +${taka(commAmt)} ব্যালেন্সে যোগ হয়েছে। নতুন ${operator} ব্যালেন্স: ${taka(newBal)}`;
+      const dueAmt = Number(data.recharge?.dueAmount) || 0;
+      const okMsg = isBaki
+        ? `🧾 বাকি রিচার্জ সম্পন্ন (${cleanName}, বাকি: ${taka(dueAmt)})! লাভ +${taka(commAmt)} ব্যালেন্সে যোগ হয়েছে। নতুন ${operator} ব্যালেন্স: ${taka(newBal)}`
+        : `⚡ রিচার্জ সম্পন্ন! লাভ +${taka(commAmt)} ব্যালেন্সে যোগ হয়েছে। নতুন ${operator} ব্যালেন্স: ${taka(newBal)}`;
       setMsg({ type: 'ok', text: okMsg });
-      toast.success(`⚡ রিচার্জ সফল! নতুন ব্যালেন্স: ${taka(newBal)}`);
+      toast.success(isBaki ? `🧾 বাকি রিচার্জ সেভ হয়েছে! বাকি: ${taka(dueAmt)}` : `⚡ রিচার্জ সফল! নতুন ব্যালেন্স: ${taka(newBal)}`);
       setPhone('');
       setAmount('');
       setCommission('');
+      setPaymentMethod('cash');
+      setCustomerName('');
+      setCustomerPhone('');
+      setCustomerAddress('');
+      setBakiPaidNow('');
+      setBakiNote('');
       load();
     } catch {
       setMsg({ type: 'err', text: 'সার্ভার সমস্যা হয়েছে' });
@@ -210,11 +252,14 @@ export default function RechargePage() {
 
   const totalRechargeAmt = recharges.reduce((a, r) => a + (Number(r.amount) || 0), 0);
   const totalCommAmt = recharges.reduce((a, r) => a + (Number(r.commission) || 0), 0);
+  const totalDueAmt = recharges.reduce((a, r) => a + (Number(r.dueAmount) || 0), 0);
 
   const curOpBal = getOperatorBalance(operator);
   const amtNum = Number(amount) || 0;
   const commNum = commission !== '' ? (Number(commission) || 0) : 0;
   const previewNewBal = round2(curOpBal - amtNum + commNum);
+  const paidNowNum = paymentMethod === 'baki' && bakiPaidNow !== '' ? Math.max(0, Number(bakiPaidNow) || 0) : 0;
+  const previewDue = paymentMethod === 'baki' ? round2(Math.max(0, amtNum - paidNowNum)) : 0;
 
   return (
     <div>
@@ -268,7 +313,8 @@ export default function RechargePage() {
             {taka(todayStats.amount)}
           </div>
           <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
-            আজকের লাভ / কমিশন: <b className="green">+{taka(todayStats.commission)}</b> (ব্যালেন্সে যুক্ত)
+            লাভ: <b className="green">+{taka(todayStats.commission)}</b>
+            {(todayStats.due || 0) > 0 ? <> • বাকি: <b className="red">{taka(todayStats.due)}</b></> : ' (ব্যালেন্সে যুক্ত)'}
           </div>
         </div>
 
@@ -427,6 +473,133 @@ export default function RechargePage() {
               />
             </div>
 
+            {/* Payment Method Toggle: Cash vs Baki */}
+            <div>
+              <label>পেমেন্টের ধরন</label>
+              <div className="flex" style={{ gap: 8 }}>
+                <button
+                  type="button"
+                  className={`btn sm ${paymentMethod === 'cash' ? 'green' : 'gray'}`}
+                  style={{ flex: 1, padding: '10px 12px', fontSize: 13.5 }}
+                  onClick={() => setPaymentMethod('cash')}
+                >
+                  💵 নগদ (Cash)
+                </button>
+                <button
+                  type="button"
+                  className={`btn sm ${paymentMethod === 'baki' ? 'red' : 'gray'}`}
+                  style={{ flex: 1, padding: '10px 12px', fontSize: 13.5 }}
+                  onClick={() => {
+                    setPaymentMethod('baki');
+                    if (!customerPhone && phone) setCustomerPhone(phone);
+                  }}
+                >
+                  🧾 বাকি (Due)
+                </button>
+              </div>
+            </div>
+
+            {/* Strict Baki Customer Info (Name, Phone, Address ALL Required) */}
+            {paymentMethod === 'baki' && (
+              <div
+                style={{
+                  background: '#fef2f2',
+                  border: '1.5px solid #fca5a5',
+                  borderRadius: 10,
+                  padding: '12px 14px',
+                  display: 'grid',
+                  gap: 10,
+                }}
+              >
+                <div style={{ fontSize: 12.5, fontWeight: 'bold', color: '#991b1b' }}>
+                  ⚠️ বাকি দিতে নিচের ৩টি তথ্য অবশ্যই পূরণ করতে হবে:
+                </div>
+
+                <div>
+                  <label style={{ color: '#7f1d1d' }}>গ্রাহকের নাম *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="পূর্ণ নাম লিখুন"
+                    value={customerName}
+                    onChange={(e) => setCustomerName(e.target.value)}
+                    style={{ background: '#fff' }}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ color: '#7f1d1d' }}>ফোন নম্বর *</label>
+                  <input
+                    type="tel"
+                    required
+                    placeholder="01XXXXXXXXX"
+                    value={customerPhone}
+                    onChange={(e) => setCustomerPhone(e.target.value)}
+                    style={{ background: '#fff' }}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ color: '#7f1d1d' }}>ঠিকানা / অ্যাড্রেস *</label>
+                  <textarea
+                    required
+                    rows={2}
+                    placeholder="গ্রাম / পাড়া / বাড়ি / হল বা রোড নম্বর লিখুন"
+                    value={customerAddress}
+                    onChange={(e) => setCustomerAddress(e.target.value)}
+                    style={{ background: '#fff', resize: 'vertical' }}
+                  />
+                </div>
+
+                <div className="form-grid two" style={{ gap: 10 }}>
+                  <div>
+                    <label style={{ color: '#7f1d1d' }}>এখন নগদ জমা (ঐচ্ছিক)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      placeholder="০ (পুরোটাই বাকি)"
+                      value={bakiPaidNow}
+                      onChange={(e) => setBakiPaidNow(e.target.value)}
+                      style={{ background: '#fff' }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ color: '#7f1d1d' }}>নোট (ঐচ্ছিক)</label>
+                    <input
+                      type="text"
+                      placeholder="যেমন: কালকে দেবে"
+                      value={bakiNote}
+                      onChange={(e) => setBakiNote(e.target.value)}
+                      style={{ background: '#fff' }}
+                    />
+                  </div>
+                </div>
+
+                {amtNum > 0 && (
+                  <div
+                    style={{
+                      background: '#fff',
+                      border: '1px solid #fecaca',
+                      borderRadius: 8,
+                      padding: '8px 10px',
+                      fontSize: 13,
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                    }}
+                  >
+                    <span style={{ color: '#7f1d1d' }}>
+                      নগদ জমা: <b>{taka(Math.min(amtNum, paidNowNum))}</b>
+                    </span>
+                    <span style={{ color: '#dc2626', fontWeight: 'bold' }}>
+                      বাকি খাতায় উঠবে: {taka(previewDue)}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Live Balance Effect Preview */}
             <div
               style={{
@@ -471,8 +644,16 @@ export default function RechargePage() {
               )}
             </div>
 
-            <button className="btn green" style={{ marginTop: 4 }} disabled={loading}>
-              {loading ? 'সংরক্ষণ হচ্ছে...' : '⚡ রিচার্জ নিশ্চিত করুন'}
+            <button
+              className={`btn ${paymentMethod === 'baki' ? 'red' : 'green'}`}
+              style={{ marginTop: 4 }}
+              disabled={loading}
+            >
+              {loading
+                ? 'সংরক্ষণ হচ্ছে...'
+                : paymentMethod === 'baki'
+                ? '🧾 বাকি রিচার্জ নিশ্চিত করুন'
+                : '⚡ রিচার্জ নিশ্চিত করুন'}
             </button>
           </form>
           {msg && <div className={`msg mt ${msg.type}`}>{msg.text}</div>}
@@ -499,6 +680,7 @@ export default function RechargePage() {
             </div>
             <div className="muted" style={{ fontSize: 12.5 }}>
               মোট: <b>{taka(totalRechargeAmt)}</b> • লাভ: <b className="green">{taka(totalCommAmt)}</b>
+              {totalDueAmt > 0 && <> • বাকি: <b className="red">{taka(totalDueAmt)}</b></>}
             </div>
           </div>
 
@@ -523,7 +705,23 @@ export default function RechargePage() {
                       </td>
                       <td>
                         <span className="badge blue" style={{ fontSize: 11 }}>{r.operator}</span>
-                        {r.phone && <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>{r.phone}</div>}
+                        {r.isBaki && (
+                          <span className="badge red" style={{ fontSize: 10, marginLeft: 4 }}>
+                            বাকি {taka(r.dueAmount || 0)}
+                          </span>
+                        )}
+                        {(r.customerName || r.phone) && (
+                          <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>
+                            {r.customerName ? <b>{r.customerName}</b> : null}
+                            {r.customerName && r.phone ? ' • ' : ''}
+                            {r.phone || ''}
+                          </div>
+                        )}
+                        {r.customerAddress && (
+                          <div className="muted" style={{ fontSize: 10.5 }}>
+                            📍 {r.customerAddress}
+                          </div>
+                        )}
                       </td>
                       <td><b style={{ color: '#dc2626' }}>−{taka(r.amount)}</b></td>
                       <td><b className="green">+{taka(r.commission)}</b></td>
