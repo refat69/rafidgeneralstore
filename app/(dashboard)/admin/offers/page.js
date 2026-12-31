@@ -8,8 +8,42 @@ export default function AdminOffersPage() {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [imageUrl, setImageUrl] = useState('');
+  const [uploading, setUploading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState(null);
+
+  async function handleOfferImageUpload(e) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type || !file.type.startsWith('image/')) {
+      setMsg({ type: 'err', text: 'শুধুমাত্র ইমেজ ফাইল (JPG, PNG, WEBP) বাছুন' });
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setMsg({ type: 'err', text: 'ছবির সাইজ ৫ MB এর কম হতে হবে' });
+      return;
+    }
+    setUploading(true);
+    setMsg(null);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('folder', '/shop-offers');
+      const res = await fetch('/api/upload/imagekit', { method: 'POST', body: fd });
+      const data = await res.json();
+      if (res.ok && data.url) {
+        setImageUrl(data.url);
+        setMsg({ type: 'ok', text: '📸 ছবি ImageKit-এ আপলোড হয়েছে!' });
+      } else {
+        setMsg({ type: 'err', text: data.error || 'ছবি আপলোড ব্যর্থ হয়েছে' });
+      }
+    } catch {
+      setMsg({ type: 'err', text: 'সার্ভার সমস্যার কারণে ছবি আপলোড হয়নি' });
+    } finally {
+      setUploading(false);
+    }
+  }
 
   useEffect(() => {
     loadOffers();
@@ -101,12 +135,27 @@ export default function AdminOffersPage() {
               />
             </div>
             <div>
-              <label>ইমেজ লিংক / Image URL (ঐচ্ছিক)</label>
-              <input 
-                placeholder="https://example.com/image.jpg" 
-                value={imageUrl} 
-                onChange={(e) => setImageUrl(e.target.value)} 
-              />
+              <label>🖼️ অফারের ছবি - ImageKit আপলোড / লিংক (ঐচ্ছিক)</label>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <input
+                  placeholder="https://ik.imagekit.io/..."
+                  value={imageUrl}
+                  onChange={(e) => setImageUrl(e.target.value)}
+                  style={{ flex: 1, minWidth: 160 }}
+                />
+                <label className="btn sm blue" style={{ cursor: uploading ? 'wait' : 'pointer', margin: 0, whiteSpace: 'nowrap' }}>
+                  {uploading ? '⏳ আপলোড...' : '📷 ছবি আপলোড'}
+                  <input type="file" accept="image/*" onChange={handleOfferImageUpload} style={{ display: 'none' }} disabled={uploading} />
+                </label>
+              </div>
+              {imageUrl && (
+                <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <img src={imageUrl} alt="Offer preview" style={{ width: 56, height: 56, borderRadius: 8, objectFit: 'cover', border: '1px solid #cbd5e1' }} />
+                  <button type="button" className="btn sm red" style={{ padding: '3px 8px', fontSize: 11.5 }} onClick={() => setImageUrl('')}>
+                    ✕ ছবি মুছুন
+                  </button>
+                </div>
+              )}
             </div>
             <button className="btn" style={{ width: '100%', marginTop: 8 }} disabled={loading}>
               {loading ? 'অফার তৈরি হচ্ছে...' : '✅ অফার প্রকাশ করুন'}

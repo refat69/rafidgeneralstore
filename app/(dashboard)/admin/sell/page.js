@@ -303,34 +303,39 @@ export default function SellPage() {
 
   async function handleFileUpload(e) {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
 
+    if (!file.type || !file.type.startsWith('image/')) {
+      toast.error('শুধুমাত্র ইমেজ ফাইল (JPG, PNG, WEBP) নির্বাচন করুন');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error('ছবির সাইজ ৫ MB এর কম হতে হবে');
+      return;
+    }
+
     setUploadingImage(true);
-    const reader = new FileReader();
-    reader.onloadend = async () => {
-      const base64Data = reader.result;
-      try {
-        const res = await fetch('/api/upload/cloudinary', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ image: base64Data }),
-        });
-        const data = await res.json();
-        if (res.ok && data.url) {
-          setNewProductForm((prev) => ({ ...prev, imageUrl: data.url }));
-          toast.success('📸 ছবি আপলোড হয়েছে!');
-        } else {
-          setNewProductForm((prev) => ({ ...prev, imageUrl: base64Data }));
-          toast.success('📸 ছবি নির্বাচন করা হয়েছে');
-        }
-      } catch (err) {
-        setNewProductForm((prev) => ({ ...prev, imageUrl: base64Data }));
-        toast.error('আপলোডে সমস্যা, লোকাল প্রিভিউ সেভ করা হচ্ছে');
-      } finally {
-        setUploadingImage(false);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('folder', '/shop-products');
+      const res = await fetch('/api/upload/imagekit', {
+        method: 'POST',
+        body: fd,
+      });
+      const data = await res.json();
+      if (res.ok && data.url) {
+        setNewProductForm((prev) => ({ ...prev, imageUrl: data.url }));
+        toast.success('📸 ছবি ImageKit-এ আপলোড হয়েছে!');
+      } else {
+        toast.error(data.error || 'ImageKit আপলোড ব্যর্থ হয়েছে');
       }
-    };
-    reader.readAsDataURL(file);
+    } catch (err) {
+      toast.error('ছবি আপলোড করতে সমস্যা হয়েছে');
+    } finally {
+      setUploadingImage(false);
+    }
   }
 
   async function handleCreateProductSubmit(e) {
@@ -1917,32 +1922,42 @@ export default function SellPage() {
                 </>
               )}
 
-              {/* Photo Upload */}
+              {/* Photo Upload (ImageKit) */}
               <div style={{ gridColumn: '1 / -1' }}>
-                <label>পণ্যের ছবি (ঐচ্ছিক)</label>
-                <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+                <label>🖼️ পণ্যের ছবি - ImageKit আপলোড / লিংক (ঐচ্ছিক)</label>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                   <input
-                    type="file"
-                    accept="image/*"
-                    onChange={handleFileUpload}
-                    disabled={uploadingImage}
-                    style={{ flex: 1 }}
+                    type="text"
+                    value={newProductForm.imageUrl}
+                    onChange={(e) => setNewProductForm((prev) => ({ ...prev, imageUrl: e.target.value }))}
+                    placeholder="https://ik.imagekit.io/..."
+                    style={{ flex: 1, minWidth: 160 }}
                   />
-                  {uploadingImage && <span className="muted" style={{ fontSize: 12 }}>আপলোড হচ্ছে...</span>}
+                  <label className="btn sm blue" style={{ cursor: uploadingImage ? 'wait' : 'pointer', margin: 0, whiteSpace: 'nowrap' }}>
+                    {uploadingImage ? '⏳ আপলোড হচ্ছে...' : '📷 ছবি আপলোড'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleFileUpload}
+                      disabled={uploadingImage}
+                      style={{ display: 'none' }}
+                    />
+                  </label>
                 </div>
                 {newProductForm.imageUrl && (
                   <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 10 }}>
                     <img
                       src={newProductForm.imageUrl}
                       alt="Product"
-                      style={{ width: 44, height: 44, objectFit: 'cover', borderRadius: 6, border: '1px solid var(--border)' }}
+                      style={{ width: 52, height: 52, objectFit: 'cover', borderRadius: 6, border: '1px solid var(--border)' }}
                     />
                     <button
                       type="button"
-                      className="btn sm text red"
+                      className="btn sm red"
+                      style={{ padding: '3px 8px', fontSize: 11.5 }}
                       onClick={() => setNewProductForm((prev) => ({ ...prev, imageUrl: '' }))}
                     >
-                      ছবি মুছুন
+                      ✕ ছবি মুছুন
                     </button>
                   </div>
                 )}

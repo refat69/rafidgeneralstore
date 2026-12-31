@@ -30,6 +30,8 @@ export default function ProductsPage() {
 
   const [form, setForm] = useState(initialForm);
   const [uploading, setUploading] = useState(false);
+  const [rowUploadingId, setRowUploadingId] = useState(null);
+  const [imagekitStatus, setImagekitStatus] = useState(null); // { configured, urlEndpoint }
 
   // Add Stock Modal States
   const [stockModalProduct, setStockModalProduct] = useState(null);
@@ -45,7 +47,13 @@ export default function ProductsPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(10);
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    load();
+    fetch('/api/upload/imagekit')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d && setImagekitStatus(d))
+      .catch(() => {});
+  }, []);
 
   function load() { 
     fetch('/api/products?t=' + Date.now())
@@ -205,36 +213,72 @@ export default function ProductsPage() {
     });
   };
 
+  async function uploadToImageKit(file, folder = '/shop-products') {
+    if (!file.type || !file.type.startsWith('image/')) {
+      toast.error('শুধুমাত্র ইমেজ ফাইল (JPG, PNG, WEBP) নির্বাচন করুন');
+      return null;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error('ছবির সাইজ ৫ MB এর কম হতে হবে');
+      return null;
+    }
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('folder', folder);
+    const res = await fetch('/api/upload/imagekit', {
+      method: 'POST',
+      body: fd,
+    });
+    const data = await res.json();
+    if (!res.ok || !data.url) {
+      throw new Error(data.error || 'ImageKit আপলোড ব্যর্থ হয়েছে');
+    }
+    return data.url;
+  }
+
   async function handleFileUpload(e) {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
 
     setUploading(true);
-    const reader = new FileReader();
-    reader.onloadend = async () => {
-      const base64Data = reader.result;
-      try {
-        const res = await fetch('/api/upload/cloudinary', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ image: base64Data }),
-        });
-        const data = await res.json();
-        if (res.ok && data.url) {
-          set({ imageUrl: data.url });
-          toast.success('📸 ছবি ক্লাউডিনারিতে আপলোড হয়েছে!');
-        } else {
-          set({ imageUrl: base64Data }); // Fallback to base64
-          toast.success('📸 ছবি নির্বাচন করা হয়েছে');
-        }
-      } catch (err) {
-        set({ imageUrl: base64Data });
-        toast.error('আপলোডে সমস্যা, লোকাল প্রিভিউ সেভ করা হচ্ছে');
-      } finally {
-        setUploading(false);
+    try {
+      const url = await uploadToImageKit(file, '/shop-products');
+      if (url) {
+        set({ imageUrl: url });
+        toast.success('📸 ছবি ImageKit-এ আপলোড হয়েছে!');
       }
-    };
-    reader.readAsDataURL(file);
+    } catch (err) {
+      toast.error(err.message || 'ছবি আপলোড করতে সমস্যা হয়েছে');
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function handleQuickRowImageUpload(productId, e) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setRowUploadingId(productId);
+    try {
+      const url = await uploadToImageKit(file, '/shop-products');
+      if (!url) return;
+      const patchRes = await fetch('/api/products', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: productId, imageUrl: url }),
+      });
+      if (!patchRes.ok) {
+        throw new Error('ছবি পণ্যে সেভ করতে সমস্যা হয়েছে');
+      }
+      toast.success('✅ পণ্যের ছবি ImageKit-এ আপলোড ও সেভ হয়েছে!');
+      load();
+    } catch (err) {
+      toast.error(err.message || 'ছবি আপলোডে সমস্যা হয়েছে');
+    } finally {
+      setRowUploadingId(null);
+    }
   }
 
   async function handleSubmit(e) {
@@ -846,26 +890,51 @@ export default function ProductsPage() {
               </>
             )}
 
-            {/* Cloudinary Image & Description Section */}
+            {/* ImageKit Image & Description Section */}
             <div style={{ gridColumn: '1 / -1' }}>
-              <label>☁️ Cloudinary ইমেজ URL / ফাইল আপলোড</label>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
-                <input 
-                  type="text" 
-                  value={form.imageUrl} 
-                  onChange={(e) => set({ imageUrl: e.target.value })} 
-                  placeholder="https://res.cloudinary.com/..." 
-                  style={{ flex: 1 }}
+              <div className="flex between" style={{ alignItems: 'center', marginBottom: 6, flexWrap: 'wrap', gap: 6 }}>
+                <label style={{ margin: 0 }}>🖼️ পণ্যের ছবি (ImageKit আপলোড / লিংক)</label>
+                {imagekitStatus && (
+                  <span
+                    className={`badge ${imagekitStatus.configured ? 'green' : 'amber'}`}
+                    style={{ fontSize: 11 }}
+                  >
+                    {imagekitStatus.configured
+                      ? '✓ ImageKit চালু'
+                      : '⚠️ .env.local-এ ImageKit Key বসান'}
+                  </span>
+                )}
+              </div>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8, flexWrap: 'wrap' }}>
+                <input
+                  type="text"
+                  value={form.imageUrl}
+                  onChange={(e) => set({ imageUrl: e.target.value })}
+                  placeholder="https://ik.imagekit.io/..."
+                  style={{ flex: 1, minWidth: 180 }}
                 />
-                <label className="btn sm gray" style={{ cursor: 'pointer', margin: 0, whiteSpace: 'nowrap' }}>
-                  {uploading ? 'আপলোড হচ্ছে...' : '📁 ফাইল বাছুন'}
+                <label className="btn sm blue" style={{ cursor: uploading ? 'wait' : 'pointer', margin: 0, whiteSpace: 'nowrap' }}>
+                  {uploading ? '⏳ আপলোড হচ্ছে...' : '📷 ছবি আপলোড'}
                   <input type="file" accept="image/*" onChange={handleFileUpload} style={{ display: 'none' }} disabled={uploading} />
                 </label>
               </div>
+              {imagekitStatus && !imagekitStatus.configured && (
+                <div style={{ fontSize: 11.5, color: '#b45309', background: '#fffbeb', border: '1px solid #fde68a', padding: '6px 10px', borderRadius: 6, marginBottom: 8 }}>
+                  সরাসরি ফাইল আপলোড করতে <code>.env.local</code> ফাইলে আপনার আসল <code>IMAGEKIT_PRIVATE_KEY</code> বসিয়ে সার্ভার রিস্টার্ট করুন।
+                </div>
+              )}
               {form.imageUrl && (
-                <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <img src={form.imageUrl} alt="Preview" style={{ width: 50, height: 50, objectFit: 'cover', borderRadius: 6, border: '1px solid #cbd5e1' }} />
-                  <span style={{ fontSize: 12, color: '#16a34a', fontWeight: 600 }}>✓ ইমেজের প্রিভিউ সফল</span>
+                <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <img src={form.imageUrl} alt="Preview" style={{ width: 58, height: 58, objectFit: 'cover', borderRadius: 8, border: '1px solid #cbd5e1' }} />
+                  <span style={{ fontSize: 12, color: '#16a34a', fontWeight: 600 }}>✓ ছবির প্রিভিউ প্রস্তুত</span>
+                  <button
+                    type="button"
+                    className="btn sm red"
+                    style={{ padding: '3px 8px', fontSize: 11.5 }}
+                    onClick={() => set({ imageUrl: '' })}
+                  >
+                    ✕ ছবি মুছুন
+                  </button>
                 </div>
               )}
             </div>
@@ -935,13 +1004,58 @@ export default function ProductsPage() {
                   return (
                     <tr key={p._id}>
                       <td>
-                        {p.imageUrl ? (
-                          <img src={p.imageUrl} alt={p.name} style={{ width: 44, height: 44, objectFit: 'cover', borderRadius: 8 }} />
-                        ) : (
-                          <div style={{ width: 44, height: 44, background: '#f1f5f9', borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20 }}>
-                            {isPacket ? '📦' : '🛍️'}
-                          </div>
-                        )}
+                        <label
+                          title={p.imageUrl ? 'ছবি পরিবর্তন করতে ক্লিক করুন' : 'ImageKit-এ ছবি আপলোড করুন'}
+                          style={{
+                            cursor: rowUploadingId === p._id ? 'wait' : 'pointer',
+                            display: 'inline-flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            gap: 2,
+                            margin: 0,
+                          }}
+                        >
+                          {p.imageUrl ? (
+                            <img
+                              src={p.imageUrl}
+                              alt={p.name}
+                              style={{
+                                width: 44,
+                                height: 44,
+                                objectFit: 'cover',
+                                borderRadius: 8,
+                                border: '1px solid #cbd5e1',
+                                opacity: rowUploadingId === p._id ? 0.5 : 1,
+                              }}
+                            />
+                          ) : (
+                            <div
+                              style={{
+                                width: 44,
+                                height: 44,
+                                background: '#eff6ff',
+                                border: '1px dashed #60a5fa',
+                                borderRadius: 8,
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                fontSize: 18,
+                              }}
+                            >
+                              {rowUploadingId === p._id ? '⏳' : '📷'}
+                            </div>
+                          )}
+                          <span style={{ fontSize: 9.5, color: '#2563eb', fontWeight: 600 }}>
+                            {rowUploadingId === p._id ? 'আপলোড...' : (p.imageUrl ? 'বদলান' : '+ ছবি')}
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            style={{ display: 'none' }}
+                            disabled={rowUploadingId === p._id}
+                            onChange={(e) => handleQuickRowImageUpload(p._id, e)}
+                          />
+                        </label>
                       </td>
                       <td>
                         <b>{p.name}</b>

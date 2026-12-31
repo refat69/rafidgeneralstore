@@ -9,6 +9,8 @@ export default function BakiPage() {
   const [baki, setBaki] = useState([]);
   const [form, setForm] = useState({ customerName: '', customerPhone: '', amount: '', note: '' });
   const [msg, setMsg] = useState(null);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [filterType, setFilterType] = useState('all'); // 'all' | 'owe' | 'given'
 
   // Modal & Details States for Baki Page
   const [selectedCustomer, setSelectedCustomer] = useState(null);
@@ -190,6 +192,26 @@ export default function BakiPage() {
 
   const owe = baki.filter((b) => b.amount > 0).reduce((a, b) => a + b.amount, 0); // পাওনা
   const given = baki.filter((b) => b.amount < 0).reduce((a, b) => a - b.amount, 0); // দেনা
+  const oweCount = baki.filter((b) => b.amount > 0).length;
+  const givenCount = baki.filter((b) => b.amount < 0).length;
+
+  // Normalize Bengali digits (০-৯) to English digits (0-9) for reliable phone/note search
+  const normalizeText = (val) =>
+    String(val || '')
+      .toLowerCase()
+      .replace(/[০-৯]/g, (d) => '০১২৩৪৫৬৭৮৯'.indexOf(d))
+      .trim();
+
+  const query = normalizeText(searchTerm);
+  const filteredBaki = baki.filter((b) => {
+    if (filterType === 'owe' && !(b.amount > 0)) return false;
+    if (filterType === 'given' && !(b.amount < 0)) return false;
+    if (!query) return true;
+    const nameMatch = normalizeText(b.customerName).includes(query);
+    const phoneMatch = normalizeText(b.customerPhone).includes(query);
+    const noteMatch = normalizeText(b.note).includes(query);
+    return nameMatch || phoneMatch || noteMatch;
+  });
 
   return (
     <div>
@@ -236,12 +258,84 @@ export default function BakiPage() {
         </div>
 
         <div className="card">
-          <h3>📋 তালিকা</h3>
+          <div className="flex between" style={{ flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+            <h3 style={{ margin: 0 }}>📋 তালিকা ({filteredBaki.length} জন)</h3>
+            <div className="flex" style={{ gap: 6, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className={`btn sm ${filterType === 'all' ? '' : 'gray'}`}
+                style={{ padding: '4px 10px', fontSize: 12 }}
+                onClick={() => setFilterType('all')}
+              >
+                সব ({baki.length})
+              </button>
+              <button
+                type="button"
+                className={`btn sm ${filterType === 'owe' ? 'green' : 'gray'}`}
+                style={{ padding: '4px 10px', fontSize: 12 }}
+                onClick={() => setFilterType('owe')}
+              >
+                পাওনা ({oweCount})
+              </button>
+              <button
+                type="button"
+                className={`btn sm ${filterType === 'given' ? 'red' : 'gray'}`}
+                style={{ padding: '4px 10px', fontSize: 12 }}
+                onClick={() => setFilterType('given')}
+              >
+                দেনা ({givenCount})
+              </button>
+            </div>
+          </div>
+
+          {/* Search Box */}
+          <div style={{ position: 'relative', marginBottom: 10 }}>
+            <input
+              type="search"
+              placeholder="🔍 নাম, মোবাইল নম্বর বা নোট লিখে লোক খুঁজুন..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              aria-label="বাকির তালিকায় লোক খুঁজুন"
+              style={{
+                width: '100%',
+                padding: '10px 38px 10px 13px',
+                borderRadius: 10,
+                border: '1.5px solid #cbd5e1',
+                fontSize: 14,
+              }}
+            />
+            {searchTerm && (
+              <button
+                type="button"
+                onClick={() => setSearchTerm('')}
+                title="সার্চ মুছুন"
+                aria-label="সার্চ মুছুন"
+                style={{
+                  position: 'absolute',
+                  right: 8,
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  border: 'none',
+                  background: '#e2e8f0',
+                  color: '#334155',
+                  width: 24,
+                  height: 24,
+                  borderRadius: '50%',
+                  cursor: 'pointer',
+                  fontSize: 12,
+                  fontWeight: 'bold',
+                }}
+              >
+                ✕
+              </button>
+            )}
+          </div>
+
           <div className="table-wrap mt8">
             <table>
               <thead><tr><th>নাম</th><th>টাকা</th><th>নোট</th><th>অ্যাকশন</th></tr></thead>
               <tbody>
-                {baki.map((b) => (
+                {filteredBaki.map((b) => (
                   <tr key={b._id}>
                     <td>
                       <b 
@@ -272,7 +366,31 @@ export default function BakiPage() {
                     </td>
                   </tr>
                 ))}
-                {baki.length === 0 && <tr><td colSpan={4} className="empty">কোনো বাকি নেই</td></tr>}
+                {filteredBaki.length === 0 && (
+                  <tr>
+                    <td colSpan={4} className="empty">
+                      {baki.length === 0 ? (
+                        'কোনো বাকি নেই'
+                      ) : (
+                        <div>
+                          <div>
+                            {searchTerm ? `"${searchTerm}" দিয়ে কোনো লোক পাওয়া যায়নি` : 'এই ফিল্টারে কোনো বাকি রেকর্ড নেই'}
+                          </div>
+                          <button
+                            type="button"
+                            className="btn sm gray mt8"
+                            onClick={() => {
+                              setSearchTerm('');
+                              setFilterType('all');
+                            }}
+                          >
+                            সার্চ ও ফিল্টার মুছুন
+                          </button>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>

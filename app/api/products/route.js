@@ -128,6 +128,25 @@ export async function PUT(req) {
   return NextResponse.json({ product: p });
 }
 
+export async function PATCH(req) {
+  if (!getSessionUserId()) return NextResponse.json({ error: 'না' }, { status: 401 });
+  await connectDB();
+  const body = await req.json();
+  const { id, imageUrl } = body || {};
+  if (!id) {
+    return NextResponse.json({ error: 'পণ্যের আইডি প্রয়োজন' }, { status: 400 });
+  }
+  const updated = await Product.findByIdAndUpdate(
+    id,
+    { imageUrl: typeof imageUrl === 'string' ? imageUrl.trim() : '' },
+    { new: true }
+  );
+  if (!updated) {
+    return NextResponse.json({ error: 'পণ্য পাওয়া যায়নি' }, { status: 404 });
+  }
+  return NextResponse.json({ product: updated });
+}
+
 export async function DELETE(req) {
   if (!getSessionUserId()) return NextResponse.json({ error: 'না' }, { status: 401 });
   const { searchParams } = new URL(req.url);
