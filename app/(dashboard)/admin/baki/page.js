@@ -30,8 +30,8 @@ export default function BakiPage() {
   const [editMsg, setEditMsg] = useState(null);
   const [savingProfile, setSavingProfile] = useState(false);
 
-  // Custom Digital Payment Modal State
-  const [collectModal, setCollectModal] = useState({ open: false, customerName: '', amount: '', id: null, isModalContext: false });
+  // Custom Digital Payment Modal State (direction: 'collect' | 'pay')
+  const [collectModal, setCollectModal] = useState({ open: false, customerName: '', amount: '', id: null, isModalContext: false, direction: 'collect' });
 
   // Reminder Message Modal (WhatsApp / imo / SMS)
   const [msgModalBaki, setMsgModalBaki] = useState(null);
@@ -152,8 +152,8 @@ export default function BakiPage() {
     }
   }
 
-  function openCollectModal(customerName, id = null, isModalContext = false) {
-    setCollectModal({ open: true, customerName, amount: '', id, isModalContext });
+  function openCollectModal(customerName, id = null, isModalContext = false, direction = 'collect') {
+    setCollectModal({ open: true, customerName, amount: '', id, isModalContext, direction });
   }
 
   async function submitCollectModal(e) {
@@ -164,24 +164,30 @@ export default function BakiPage() {
       return;
     }
 
+    const isPay = collectModal.direction === 'pay';
     try {
       const res = await fetch('/api/baki', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ customerName: collectModal.customerName, id: collectModal.id, paid: amt }),
+        body: JSON.stringify({
+          customerName: collectModal.customerName,
+          id: collectModal.id,
+          paid: amt,
+          direction: collectModal.direction || 'collect',
+        }),
       });
       const data = await res.json();
       if (res.ok) {
-        toast.success(`✅ ${taka(amt)} জমা গ্রহণ করা হয়েছে!`);
+        toast.success(isPay ? `✅ ${taka(amt)} দেনা পরিশোধ করা হয়েছে!` : `✅ ${taka(amt)} জমা গ্রহণ করা হয়েছে!`);
         const cName = collectModal.customerName;
         const wasInModal = collectModal.isModalContext;
-        setCollectModal({ open: false, customerName: '', amount: '', id: null, isModalContext: false });
+        setCollectModal({ open: false, customerName: '', amount: '', id: null, isModalContext: false, direction: 'collect' });
         load(); // Refresh main list
         if (wasInModal && cName) {
           openCustomerProfile(cName); // Refresh modal data
         }
       } else {
-        toast.error(data.error || 'জমা নিতে সমস্যা হয়েছে');
+        toast.error(data.error || 'হিসাব আপডেট করতে সমস্যা হয়েছে');
       }
     } catch (e) {
       toast.error('সার্ভার সমস্যা হয়েছে');
@@ -404,7 +410,8 @@ export default function BakiPage() {
                             💬
                           </button>
                         )}
-                        {b.amount > 0 && <button className="btn sm green" onClick={() => openCollectModal(b.customerName, b._id, false)}>জমা</button>}
+                        {b.amount > 0 && <button className="btn sm green" onClick={() => openCollectModal(b.customerName, b._id, false, 'collect')}>জমা</button>}
+                        {b.amount < 0 && <button className="btn sm blue" onClick={() => openCollectModal(b.customerName, b._id, false, 'pay')}>পরিশোধ</button>}
                         <button className="btn sm red" onClick={() => remove(b._id)}>🗑</button>
                       </div>
                     </td>
@@ -535,7 +542,7 @@ export default function BakiPage() {
           <div className="modal-container" style={{ maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header" style={{ background: '#f8fafc', padding: '16px 20px' }}>
               <h3 style={{ margin: 0, fontSize: 17, display: 'flex', alignItems: 'center', gap: 8 }}>
-                💰 বকেয়া জমা গ্রহণ
+                {collectModal.direction === 'pay' ? '💸 দেনা পরিশোধ' : '💰 বকেয়া জমা গ্রহণ'}
               </h3>
               <button 
                 className="btn sm red" 
@@ -552,7 +559,7 @@ export default function BakiPage() {
               </div>
               <div style={{ marginBottom: 16 }}>
                 <label style={{ fontSize: 14, fontWeight: '600', color: '#334155', display: 'block', marginBottom: 6 }}>
-                  জমা প্রাপ্ত টাকার পরিমাণ (৳)
+                  {collectModal.direction === 'pay' ? 'পরিশোধকৃত টাকার পরিমাণ (৳)' : 'জমা প্রাপ্ত টাকার পরিমাণ (৳)'}
                 </label>
                 <input 
                   type="number"
@@ -583,10 +590,10 @@ export default function BakiPage() {
                 </button>
                 <button 
                   type="submit" 
-                  className="btn green"
+                  className={`btn ${collectModal.direction === 'pay' ? 'blue' : 'green'}`}
                   style={{ padding: '10px 22px', fontSize: 14, fontWeight: 'bold' }}
                 >
-                  ✅ জমা নিশ্চিত করুন
+                  {collectModal.direction === 'pay' ? '✅ পরিশোধ নিশ্চিত করুন' : '✅ জমা নিশ্চিত করুন'}
                 </button>
               </div>
             </form>

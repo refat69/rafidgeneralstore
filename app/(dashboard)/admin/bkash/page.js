@@ -48,6 +48,12 @@ export default function BkashPage() {
   const [inGaveCash, setInGaveCash] = useState(true); // কাস্টমারকে নগদ ক্যাশ দিয়েছেন কি না
   const [inCustomerNumber, setInCustomerNumber] = useState(''); // কাস্টমার মোবাইল নম্বর
   const [inDesc, setInDesc] = useState('');
+  // Personal IN Baki (আমি কাস্টমারের টাকা বাকি রাখলাম -> দেনা)
+  const [inIsBaki, setInIsBaki] = useState(false);
+  const [inPaidNow, setInPaidNow] = useState('');
+  const [inCustName, setInCustName] = useState('');
+  const [inCustPhone, setInCustPhone] = useState('');
+  const [inDueDate, setInDueDate] = useState('');
 
   // Option 2: অ্যাকাউন্ট থেকে টাকা বের হবে (Balance OUT)
   const [outDigitalAmount, setOutDigitalAmount] = useState(''); // অ্যাকাউন্ট থেকে কাটা / পাঠানো টাকা (e.g. 5000)
@@ -56,6 +62,12 @@ export default function BkashPage() {
   const [outTookCash, setOutTookCash] = useState(true); // নগদ ক্যাশ ড্রয়ারে পেয়েছেন কি না
   const [outCustomerNumber, setOutCustomerNumber] = useState(''); // কাস্টমার মোবাইল নম্বর
   const [outDesc, setOutDesc] = useState('');
+  // Personal OUT Baki (ব্যালেন্স দিলাম, কাস্টমার পরে দিবে -> পাওনা)
+  const [outIsBaki, setOutIsBaki] = useState(false);
+  const [outPaidNow, setOutPaidNow] = useState('');
+  const [outCustName, setOutCustName] = useState('');
+  const [outCustPhone, setOutCustPhone] = useState('');
+  const [outDueDate, setOutDueDate] = useState('');
 
   // Agent Transaction States
   // agent types: 'agent_cashin' | 'agent_cashout'
@@ -64,6 +76,12 @@ export default function BkashPage() {
   const [agentCommRate, setAgentCommRate] = useState('4.14'); // 4.14 tk per 1000
   const [agentCommAmount, setAgentCommAmount] = useState('');
   const [agentDesc, setAgentDesc] = useState('');
+  // Agent Baki
+  const [agentIsBaki, setAgentIsBaki] = useState(false);
+  const [agentPaidNow, setAgentPaidNow] = useState('');
+  const [agentCustName, setAgentCustName] = useState('');
+  const [agentCustPhone, setAgentCustPhone] = useState('');
+  const [agentDueDate, setAgentDueDate] = useState('');
 
   // B2B Cash Exchange States (Free: 0 profit, 0 loss)
   // 'in' = B2B ক্যাশ নিলাম (ক্যাশ ড্রয়ারে জমা, সিম থেকে ব্যালেন্স কাটা)
@@ -379,6 +397,19 @@ export default function BkashPage() {
         return;
       }
 
+      const paidNowNum = inIsBaki ? (inPaidNow !== '' ? Math.max(0, Number(inPaidNow) || 0) : 0) : (inGaveCash ? base : 0);
+      const actualCashGiven = inIsBaki ? Math.min(base, paidNowNum) : (inGaveCash ? base : 0);
+      const bakiDueAmt = inIsBaki ? Math.max(0, base - actualCashGiven) : 0;
+      const cleanName = inCustName.trim();
+      const cleanPhone = (inCustPhone || inCustomerNumber).trim();
+
+      if (inIsBaki && bakiDueAmt > 0) {
+        if (!cleanName || !cleanPhone) {
+          toast.error('বাকি রাখতে গ্রাহকের নাম এবং মোবাইল নম্বর অবশ্যই দিন!');
+          return;
+        }
+      }
+
       setLoading(true);
       const res = await fetch('/api/bkash', {
         method: 'POST',
@@ -390,25 +421,41 @@ export default function BkashPage() {
           type: 'balance_in',
           description:
             inDesc.trim() ||
-            `অ্যাকাউন্টে টাকা যোগ${inCustomerNumber ? ` [${inCustomerNumber}]` : ''} (সিমে +${taka(totalDigital)}${inGaveCash ? `, ক্যাশ দেওয়া -${taka(base)}` : ''}${expense > 0 ? `, লাভ +${taka(expense)}` : ''})`,
+            `অ্যাকাউন্টে টাকা যোগ${inCustomerNumber ? ` [${inCustomerNumber}]` : ''} (সিমে +${taka(totalDigital)}, ক্যাশ দেওয়া -${taka(actualCashGiven)}${bakiDueAmt > 0 ? `, আমি দেনা ${taka(bakiDueAmt)}` : ''}${expense > 0 ? `, লাভ +${taka(expense)}` : ''})`,
           amount: totalDigital, // Digital balance added to SIM (মূল টাকা + খরচ)
-          cashAmount: inGaveCash ? base : 0, // Physical cash handed to customer from drawer
+          cashAmount: actualCashGiven, // Only actual physical cash given NOW
           customerCharge: expense,
           profit: expense,
-          ref: inCustomerNumber.trim(),
+          ref: cleanPhone,
+          isBaki: inIsBaki && bakiDueAmt > 0,
+          bakiType: 'payable', // আমি কাস্টমারের টাকা বাকি রাখলাম (দেনা)
+          bakiAmount: bakiDueAmt,
+          customerName: cleanName,
+          customerPhone: cleanPhone,
+          dueDate: inDueDate || '',
         }),
       });
+      const data = await res.json();
       setLoading(false);
       if (!res.ok) {
-        toast.error('লেনদেন সংরক্ষণ করতে সমস্যা হয়েছে');
+        toast.error(data.error || 'লেনদেন সংরক্ষণ করতে সমস্যা হয়েছে');
         return;
       }
-      toast.success('✅ বিকাশ অ্যাকাউন্টে টাকা সফলভাবে যোগ হয়েছে!');
+      toast.success(
+        inIsBaki && bakiDueAmt > 0
+          ? `✅ ব্যালেন্স যোগ হয়েছে ও বাকি খাতায় দেনা (${taka(bakiDueAmt)}) লেখা হয়েছে!`
+          : '✅ বিকাশ অ্যাকাউন্টে টাকা সফলভাবে যোগ হয়েছে!'
+      );
       setInBaseAmount('');
       setInExpense('');
       setInTotalAmount('');
       setInCustomerNumber('');
       setInDesc('');
+      setInIsBaki(false);
+      setInPaidNow('');
+      setInCustName('');
+      setInCustPhone('');
+      setInDueDate('');
       loadData();
     } else {
       // 🔴 Option 2: অ্যাকাউন্ট থেকে টাকা বের হবে (টাকা বের হবে / ব্যালেন্স কমবে)
@@ -419,6 +466,19 @@ export default function BkashPage() {
       if (!digital || digital <= 0) {
         toast.error('সঠিক টাকার পরিমাণ লিখুন');
         return;
+      }
+
+      const paidNowNum = outIsBaki ? (outPaidNow !== '' ? Math.max(0, Number(outPaidNow) || 0) : 0) : (outTookCash ? cashReceived : 0);
+      const actualCashReceived = outIsBaki ? Math.min(cashReceived, paidNowNum) : (outTookCash ? cashReceived : 0);
+      const bakiDueAmt = outIsBaki ? Math.max(0, cashReceived - actualCashReceived) : 0;
+      const cleanName = outCustName.trim();
+      const cleanPhone = (outCustPhone || outCustomerNumber).trim();
+
+      if (outIsBaki && bakiDueAmt > 0) {
+        if (!cleanName || !cleanPhone) {
+          toast.error('বাকি দিতে গ্রাহকের নাম এবং মোবাইল নম্বর অবশ্যই দিন!');
+          return;
+        }
       }
 
       setLoading(true);
@@ -432,25 +492,41 @@ export default function BkashPage() {
           type: 'balance_out',
           description:
             outDesc.trim() ||
-            `অ্যাকাউন্ট থেকে টাকা বের${outCustomerNumber ? ` [${outCustomerNumber}]` : ''} (সিমে -${taka(digital)}${outTookCash ? `, ক্যাশ গ্রহণ +${taka(cashReceived)}` : ''}${profit > 0 ? `, লাভ +${taka(profit)}` : ''})`,
+            `অ্যাকাউন্ট থেকে টাকা বের${outCustomerNumber ? ` [${outCustomerNumber}]` : ''} (সিমে -${taka(digital)}, ক্যাশ গ্রহণ +${taka(actualCashReceived)}${bakiDueAmt > 0 ? `, পাওনা বাকি ${taka(bakiDueAmt)}` : ''}${profit > 0 ? `, লাভ +${taka(profit)}` : ''})`,
           amount: digital, // Digital balance deducted from SIM
-          cashAmount: outTookCash ? cashReceived : 0, // Cash received in drawer
+          cashAmount: actualCashReceived, // Only actual cash received NOW
           customerCharge: profit,
           profit: profit,
-          ref: outCustomerNumber.trim(),
+          ref: cleanPhone,
+          isBaki: outIsBaki && bakiDueAmt > 0,
+          bakiType: 'receivable', // ব্যালেন্স দিলাম, কাস্টমার পরে দিবে (পাওনা)
+          bakiAmount: bakiDueAmt,
+          customerName: cleanName,
+          customerPhone: cleanPhone,
+          dueDate: outDueDate || '',
         }),
       });
+      const data = await res.json();
       setLoading(false);
       if (!res.ok) {
-        toast.error('লেনদেন সংরক্ষণ করতে সমস্যা হয়েছে');
+        toast.error(data.error || 'লেনদেন সংরক্ষণ করতে সমস্যা হয়েছে');
         return;
       }
-      toast.success('✅ বিকাশ অ্যাকাউন্ট থেকে টাকা সফলভাবে বের করা হয়েছে!');
+      toast.success(
+        outIsBaki && bakiDueAmt > 0
+          ? `✅ ব্যালেন্স পাঠানো হয়েছে ও বাকি খাতায় পাওনা (${taka(bakiDueAmt)}) লেখা হয়েছে!`
+          : '✅ বিকাশ অ্যাকাউন্ট থেকে টাকা সফলভাবে বের করা হয়েছে!'
+      );
       setOutDigitalAmount('');
       setOutProfit('');
       setOutReceivedCash('');
       setOutCustomerNumber('');
       setOutDesc('');
+      setOutIsBaki(false);
+      setOutPaidNow('');
+      setOutCustName('');
+      setOutCustPhone('');
+      setOutDueDate('');
       loadData();
     }
   }
@@ -463,11 +539,23 @@ export default function BkashPage() {
     }
 
     const selectedAcc = accounts.find((a) => a._id === selectedAccountId);
-
-    setLoading(true);
     const amt = Number(agentAmount);
     const profit = Number(agentCommAmount) || 0;
+    const isAgentOut = agentTxType === 'agent_cashout'; // cashout = আমি বাকি রাখলাম (দেনা), cashin = কাস্টমার পরে দেবে (পাওনা)
+    const paidNowNum = agentIsBaki ? (agentPaidNow !== '' ? Math.max(0, Number(agentPaidNow) || 0) : 0) : amt;
+    const actualCash = agentIsBaki ? Math.min(amt, paidNowNum) : amt;
+    const bakiDueAmt = agentIsBaki ? Math.max(0, amt - actualCash) : 0;
+    const cleanName = agentCustName.trim();
+    const cleanPhone = agentCustPhone.trim();
 
+    if (agentIsBaki && bakiDueAmt > 0) {
+      if (!cleanName || !cleanPhone) {
+        toast.error('বাকির হিসাব রাখতে গ্রাহকের নাম এবং মোবাইল নম্বর অবশ্যই দিন!');
+        return;
+      }
+    }
+
+    setLoading(true);
     const res = await fetch('/api/bkash', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -476,21 +564,38 @@ export default function BkashPage() {
         accountId: selectedAccountId,
         accountNumber: selectedAcc ? selectedAcc.number : '',
         type: agentTxType,
-        description: agentDesc || 'এজেন্ট লেনদেন',
+        description: agentDesc || (isAgentOut ? 'এজেন্ট ক্যাশ-আউট' : 'এজেন্ট ক্যাশ-ইন'),
         amount: amt,
-        cashAmount: amt,
+        cashAmount: actualCash,
         customerCharge: 0,
         profit: profit,
+        isBaki: agentIsBaki && bakiDueAmt > 0,
+        bakiType: isAgentOut ? 'payable' : 'receivable',
+        bakiAmount: bakiDueAmt,
+        customerName: cleanName,
+        customerPhone: cleanPhone,
+        dueDate: agentDueDate || '',
+        ref: cleanPhone,
       }),
     });
+    const data = await res.json();
     setLoading(false);
     if (!res.ok) {
-      toast.error('এজেন্ট লেনদেন সংরক্ষণ করতে সমস্যা হয়েছে');
+      toast.error(data.error || 'এজেন্ট লেনদেন সংরক্ষণ করতে সমস্যা হয়েছে');
       return;
     }
-    toast.success('✅ এজেন্ট লেনদেন সফল হয়েছে!');
+    toast.success(
+      agentIsBaki && bakiDueAmt > 0
+        ? `✅ এজেন্ট লেনদেন ও বাকি খাতায় ${isAgentOut ? 'দেনা' : 'পাওনা'} (${taka(bakiDueAmt)}) যোগ হয়েছে!`
+        : '✅ এজেন্ট লেনদেন সফল হয়েছে!'
+    );
     setAgentAmount('');
     setAgentDesc('');
+    setAgentIsBaki(false);
+    setAgentPaidNow('');
+    setAgentCustName('');
+    setAgentCustPhone('');
+    setAgentDueDate('');
     loadData();
   }
 
@@ -1081,40 +1186,116 @@ export default function BkashPage() {
                       </small>
                     </div>
 
-                    {/* Cash drawer checkbox */}
+                    {/* Cash drawer checkbox + Baki option (আমি কাস্টমারের টাকা বাকি রাখলাম -> দেনা) */}
                     <div
                       style={{
                         gridColumn: '1 / -1',
-                        background: '#ffffff',
-                        border: '1px solid var(--border)',
+                        background: inIsBaki ? '#fff7ed' : '#ffffff',
+                        border: inIsBaki ? '1.5px solid #fdba74' : '1px solid var(--border)',
                         padding: '10px 14px',
                         borderRadius: 8,
+                        display: 'grid',
+                        gap: 8,
                       }}
                     >
-                      <label
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 10,
-                          cursor: 'pointer',
-                          margin: 0,
-                          fontSize: 13.5,
-                          fontWeight: 'bold',
-                          color: inGaveCash ? '#b91c1c' : 'var(--muted)',
-                        }}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={inGaveCash}
-                          onChange={(e) => setInGaveCash(e.target.checked)}
-                          style={{ width: 18, height: 18 }}
-                        />
-                        কাস্টমারকে ক্যাশবাক্স থেকে নগদ ক্যাশ দেওয়া হয়েছে ({inGaveCash ? `ড্রয়ার থেকে -৳${inBaseAmount || 0} মাইনাস হবে` : 'না দিলে টিক তুলে দিন'})
-                      </label>
-                      {!inGaveCash && (
-                        <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 4, paddingLeft: 28 }}>
-                          ℹ️ ক্যাশবাক্স থেকে কোনো টাকা কাটা হবে না, শুধুই বিকাশ অ্যাকাউন্টে ব্যালেন্স বৃদ্ধি পাবে।
+                      <div className="flex" style={{ gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className={`btn sm ${!inIsBaki && inGaveCash ? 'green' : 'gray'}`}
+                          style={{ flex: 1, minWidth: 130 }}
+                          onClick={() => {
+                            setInIsBaki(false);
+                            setInGaveCash(true);
+                          }}
+                        >
+                          💵 পুরো নগদ দিয়েছি
+                        </button>
+                        <button
+                          type="button"
+                          className={`btn sm ${inIsBaki ? 'red' : 'gray'}`}
+                          style={{ flex: 1, minWidth: 150, background: inIsBaki ? '#d97706' : undefined }}
+                          onClick={() => {
+                            setInIsBaki(true);
+                            setInGaveCash(true);
+                            if (!inCustPhone && inCustomerNumber) setInCustPhone(inCustomerNumber);
+                          }}
+                        >
+                          🧾 বাকি রাখলাম (আমি দেনা)
+                        </button>
+                      </div>
+
+                      {inIsBaki ? (
+                        <div style={{ display: 'grid', gap: 8, marginTop: 4 }}>
+                          <div style={{ fontSize: 12, color: '#9a3412', fontWeight: 600 }}>
+                            ℹ️ কাস্টমারের ব্যালেন্স সিমে জমা হয়েছে, কিন্তু আমি নগদ টাকা বাকি রাখছি — এটি বাকি খাতায় <b>আমাদের দেনা</b> হিসেবে উঠবে।
+                          </div>
+                          <div className="form-grid two" style={{ gap: 8 }}>
+                            <div>
+                              <label style={{ color: '#9a3412' }}>কাস্টমারের নাম *</label>
+                              <input
+                                required
+                                placeholder="নাম লিখুন"
+                                value={inCustName}
+                                onChange={(e) => setInCustName(e.target.value)}
+                                style={{ background: '#fff' }}
+                              />
+                            </div>
+                            <div>
+                              <label style={{ color: '#9a3412' }}>মোবাইল নম্বর *</label>
+                              <input
+                                required
+                                placeholder="01XXXXXXXXX"
+                                value={inCustPhone}
+                                onChange={(e) => setInCustPhone(e.target.value)}
+                                style={{ background: '#fff' }}
+                              />
+                            </div>
+                            <div>
+                              <label style={{ color: '#9a3412' }}>এখন দিয়েছি (৳) (ঐচ্ছিক)</label>
+                              <input
+                                type="number"
+                                min="0"
+                                placeholder="০ (পুরোটাই বাকি)"
+                                value={inPaidNow}
+                                onChange={(e) => setInPaidNow(e.target.value)}
+                                style={{ background: '#fff' }}
+                              />
+                            </div>
+                            <div>
+                              <label style={{ color: '#9a3412' }}>কবে দেবো (ঐচ্ছিক)</label>
+                              <input
+                                type="date"
+                                value={inDueDate}
+                                onChange={(e) => setInDueDate(e.target.value)}
+                                style={{ background: '#fff' }}
+                              />
+                            </div>
+                          </div>
+                          <div style={{ fontSize: 12.5, fontWeight: 'bold', color: '#c2410c' }}>
+                            বাকি খাতায় দেনা উঠবে: {taka(Math.max(0, (Number(inBaseAmount) || 0) - (inPaidNow !== '' ? Number(inPaidNow) || 0 : 0)))}
+                          </div>
                         </div>
+                      ) : (
+                        <label
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 10,
+                            cursor: 'pointer',
+                            margin: 0,
+                            fontSize: 13,
+                            fontWeight: 'bold',
+                            color: inGaveCash ? '#b91c1c' : 'var(--muted)',
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={inGaveCash}
+                            onChange={(e) => setInGaveCash(e.target.checked)}
+                            style={{ width: 17, height: 17 }}
+                          />
+                          বিকাশ ক্যাশ থেকে নগদ ক্যাশ দেওয়া হয়েছে ({inGaveCash ? `-৳${inBaseAmount || 0}` : 'ক্যাশ দেওয়া হয়নি'})
+                        </label>
                       )}
                     </div>
 
@@ -1151,7 +1332,20 @@ export default function BkashPage() {
                       </div>
                       <div style={{ fontSize: 13, lineHeight: 1.8, color: '#14532d' }}>
                         • আপনার বিকাশ অ্যাকাউন্টে ব্যালেন্স যোগ হবে: <b style={{ color: '#15803d' }}>+{taka(Number(inTotalAmount) || (Number(inBaseAmount) + Number(inExpense)) || 0)}</b> (মূল টাকা + খরচ)
-                        <br />• ক্যাশবাক্স থেকে কাস্টমারকে নগদ ক্যাশ দেবেন: <b style={{ color: inGaveCash ? '#dc2626' : '#64748b' }}>{inGaveCash ? `-${taka(Number(inBaseAmount) || 0)}` : '৳০ (ক্যাশ দেওয়া হয়নি)'}</b>
+                        <br />• বিকাশ ক্যাশ থেকে এখন নগদ দেবেন: <b style={{ color: '#dc2626' }}>
+                          {inIsBaki
+                            ? `-${taka(Math.min(Number(inBaseAmount) || 0, inPaidNow !== '' ? Number(inPaidNow) || 0 : 0))}`
+                            : inGaveCash
+                            ? `-${taka(Number(inBaseAmount) || 0)}`
+                            : '৳০ (ক্যাশ দেওয়া হয়নি)'}
+                        </b>
+                        {inIsBaki && (
+                          <>
+                            <br />• বাকি খাতায় আপনার দেনা উঠবে: <b style={{ color: '#c2410c' }}>
+                              −{taka(Math.max(0, (Number(inBaseAmount) || 0) - (inPaidNow !== '' ? Number(inPaidNow) || 0 : 0)))}
+                            </b>
+                          </>
+                        )}
                         <br />• আপনার নিট লাভ: <b style={{ color: '#16a34a' }}>+{taka(Number(inExpense) || 0)}</b>
                       </div>
                     </div>
@@ -1249,40 +1443,116 @@ export default function BkashPage() {
                       </small>
                     </div>
 
-                    {/* Cash drawer checkbox for OUT */}
+                    {/* Cash drawer checkbox + Baki option (ব্যালেন্স দিলাম, কাস্টমার পরে দেবে -> পাওনা) */}
                     <div
                       style={{
                         gridColumn: '1 / -1',
-                        background: '#ffffff',
-                        border: '1px solid var(--border)',
+                        background: outIsBaki ? '#fef2f2' : '#ffffff',
+                        border: outIsBaki ? '1.5px solid #fca5a5' : '1px solid var(--border)',
                         padding: '10px 14px',
                         borderRadius: 8,
+                        display: 'grid',
+                        gap: 8,
                       }}
                     >
-                      <label
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 10,
-                          cursor: 'pointer',
-                          margin: 0,
-                          fontSize: 13.5,
-                          fontWeight: 'bold',
-                          color: outTookCash ? '#15803d' : 'var(--muted)',
-                        }}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={outTookCash}
-                          onChange={(e) => setOutTookCash(e.target.checked)}
-                          style={{ width: 18, height: 18 }}
-                        />
-                        কাস্টমার থেকে নগদ ক্যাশ হাতে পেয়েছি ({outTookCash ? `ড্রয়ারে +৳${outReceivedCash || 0} নগদ ক্যাশ জমা হবে` : 'না পেলে টিক তুলে দিন'})
-                      </label>
-                      {!outTookCash && (
-                        <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 4, paddingLeft: 28 }}>
-                          ℹ️ ক্যাশবাক্সে কোনো নগদ ক্যাশ যোগ হবে না (ব্যক্তিগত খরচ বা স্থানান্তর)।
+                      <div className="flex" style={{ gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className={`btn sm ${!outIsBaki && outTookCash ? 'green' : 'gray'}`}
+                          style={{ flex: 1, minWidth: 130 }}
+                          onClick={() => {
+                            setOutIsBaki(false);
+                            setOutTookCash(true);
+                          }}
+                        >
+                          💵 পুরো নগদ পেয়েছি
+                        </button>
+                        <button
+                          type="button"
+                          className={`btn sm ${outIsBaki ? 'red' : 'gray'}`}
+                          style={{ flex: 1, minWidth: 150 }}
+                          onClick={() => {
+                            setOutIsBaki(true);
+                            setOutTookCash(true);
+                            if (!outCustPhone && outCustomerNumber) setOutCustPhone(outCustomerNumber);
+                          }}
+                        >
+                          🧾 কাস্টমার পরে দেবে (পাওনা)
+                        </button>
+                      </div>
+
+                      {outIsBaki ? (
+                        <div style={{ display: 'grid', gap: 8, marginTop: 4 }}>
+                          <div style={{ fontSize: 12, color: '#991b1b', fontWeight: 600 }}>
+                            ℹ️ ব্যালেন্স দিয়ে দেওয়া হয়েছে, কাস্টমার পরে টাকা দেবে — এটি বাকি খাতায় <b>আমাদের পাওনা</b> হিসেবে উঠবে।
+                          </div>
+                          <div className="form-grid two" style={{ gap: 8 }}>
+                            <div>
+                              <label style={{ color: '#991b1b' }}>কাস্টমারের নাম *</label>
+                              <input
+                                required
+                                placeholder="নাম লিখুন"
+                                value={outCustName}
+                                onChange={(e) => setOutCustName(e.target.value)}
+                                style={{ background: '#fff' }}
+                              />
+                            </div>
+                            <div>
+                              <label style={{ color: '#991b1b' }}>মোবাইল নম্বর *</label>
+                              <input
+                                required
+                                placeholder="01XXXXXXXXX"
+                                value={outCustPhone}
+                                onChange={(e) => setOutCustPhone(e.target.value)}
+                                style={{ background: '#fff' }}
+                              />
+                            </div>
+                            <div>
+                              <label style={{ color: '#991b1b' }}>এখন দিয়েছে (৳) (ঐচ্ছিক)</label>
+                              <input
+                                type="number"
+                                min="0"
+                                placeholder="০ (পুরোটাই বাকি)"
+                                value={outPaidNow}
+                                onChange={(e) => setOutPaidNow(e.target.value)}
+                                style={{ background: '#fff' }}
+                              />
+                            </div>
+                            <div>
+                              <label style={{ color: '#991b1b' }}>কবে দিবে (ঐচ্ছিক)</label>
+                              <input
+                                type="date"
+                                value={outDueDate}
+                                onChange={(e) => setOutDueDate(e.target.value)}
+                                style={{ background: '#fff' }}
+                              />
+                            </div>
+                          </div>
+                          <div style={{ fontSize: 12.5, fontWeight: 'bold', color: '#dc2626' }}>
+                            বাকি খাতায় পাওনা উঠবে: {taka(Math.max(0, (Number(outReceivedCash) || (Number(outDigitalAmount) + Number(outProfit)) || 0) - (outPaidNow !== '' ? Number(outPaidNow) || 0 : 0)))}
+                          </div>
                         </div>
+                      ) : (
+                        <label
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 10,
+                            cursor: 'pointer',
+                            margin: 0,
+                            fontSize: 13,
+                            fontWeight: 'bold',
+                            color: outTookCash ? '#15803d' : 'var(--muted)',
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={outTookCash}
+                            onChange={(e) => setOutTookCash(e.target.checked)}
+                            style={{ width: 17, height: 17 }}
+                          />
+                          নগদ ক্যাশ হাতে পেয়েছি ({outTookCash ? `+৳${outReceivedCash || 0}` : 'ক্যাশ নেওয়া হয়নি'})
+                        </label>
                       )}
                     </div>
 
@@ -1319,7 +1589,20 @@ export default function BkashPage() {
                       </div>
                       <div style={{ fontSize: 13, lineHeight: 1.8, color: '#7f1d1d' }}>
                         • আপনার বিকাশ অ্যাকাউন্ট থেকে ব্যালেন্স কাটবে: <b style={{ color: '#dc2626' }}>-{taka(Number(outDigitalAmount) || 0)}</b>
-                        <br />• ক্যাশবাক্সে নগদ টাকা জমা হবে: <b style={{ color: outTookCash ? '#16a34a' : '#64748b' }}>{outTookCash ? `+${taka(Number(outReceivedCash) || (Number(outDigitalAmount) + Number(outProfit)) || 0)}` : '৳০ (ক্যাশ জমা হয়নি)'}</b>
+                        <br />• বিকাশ ক্যাশে এখন জমা হবে: <b style={{ color: '#16a34a' }}>
+                          {outIsBaki
+                            ? `+${taka(Math.min(Number(outReceivedCash) || (Number(outDigitalAmount) + Number(outProfit)) || 0, outPaidNow !== '' ? Number(outPaidNow) || 0 : 0))}`
+                            : outTookCash
+                            ? `+${taka(Number(outReceivedCash) || (Number(outDigitalAmount) + Number(outProfit)) || 0)}`
+                            : '৳০ (ক্যাশ জমা হয়নি)'}
+                        </b>
+                        {outIsBaki && (
+                          <>
+                            <br />• বাকি খাতায় পাওনা উঠবে: <b style={{ color: '#dc2626' }}>
+                              +{taka(Math.max(0, (Number(outReceivedCash) || (Number(outDigitalAmount) + Number(outProfit)) || 0) - (outPaidNow !== '' ? Number(outPaidNow) || 0 : 0)))}
+                            </b>
+                          </>
+                        )}
                         <br />• আপনার নিট লাভ: <b style={{ color: '#16a34a' }}>+{taka(Number(outProfit) || 0)}</b>
                       </div>
                     </div>
@@ -1395,6 +1678,58 @@ export default function BkashPage() {
                   )}
                   <br />• বিকাশ থেকে আপনার অর্জিত কমিশন/লাভ: <b className="green">+{taka(Number(agentCommAmount) || 0)}</b>
                 </div>
+              </div>
+
+              {/* Agent Baki Toggle */}
+              <div
+                style={{
+                  gridColumn: '1 / -1',
+                  background: agentIsBaki ? '#fff7ed' : '#f8fafc',
+                  border: agentIsBaki ? '1.5px solid #fdba74' : '1px solid var(--border)',
+                  padding: '10px 14px',
+                  borderRadius: 8,
+                  display: 'grid',
+                  gap: 8,
+                }}
+              >
+                <div className="flex" style={{ gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className={`btn sm ${!agentIsBaki ? 'green' : 'gray'}`}
+                    style={{ flex: 1 }}
+                    onClick={() => setAgentIsBaki(false)}
+                  >
+                    💵 পুরো নগদ পরিশোধ
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn sm ${agentIsBaki ? 'red' : 'gray'}`}
+                    style={{ flex: 1, background: agentIsBaki ? (agentTxType === 'agent_cashout' ? '#d97706' : '#dc2626') : undefined }}
+                    onClick={() => setAgentIsBaki(true)}
+                  >
+                    {agentTxType === 'agent_cashout' ? '🧾 আমি বাকি রাখলাম (দেনা)' : '🧾 কাস্টমার পরে দিবে (পাওনা)'}
+                  </button>
+                </div>
+                {agentIsBaki && (
+                  <div className="form-grid two" style={{ gap: 8 }}>
+                    <div>
+                      <label>কাস্টমারের নাম *</label>
+                      <input required value={agentCustName} onChange={(e) => setAgentCustName(e.target.value)} placeholder="নাম লিখুন" style={{ background: '#fff' }} />
+                    </div>
+                    <div>
+                      <label>মোবাইল নম্বর *</label>
+                      <input required value={agentCustPhone} onChange={(e) => setAgentCustPhone(e.target.value)} placeholder="01XXXXXXXXX" style={{ background: '#fff' }} />
+                    </div>
+                    <div>
+                      <label>এখন নগদ {agentTxType === 'agent_cashout' ? 'দিয়েছি' : 'পেয়েছি'} (৳)</label>
+                      <input type="number" min="0" value={agentPaidNow} onChange={(e) => setAgentPaidNow(e.target.value)} placeholder="০ (পুরোটাই বাকি)" style={{ background: '#fff' }} />
+                    </div>
+                    <div>
+                      <label>কবে {agentTxType === 'agent_cashout' ? 'দেবো' : 'দিবে'} (ঐচ্ছিক)</label>
+                      <input type="date" value={agentDueDate} onChange={(e) => setAgentDueDate(e.target.value)} style={{ background: '#fff' }} />
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div style={{ gridColumn: '1 / -1' }}>
@@ -1717,7 +2052,21 @@ export default function BkashPage() {
                         <span className={`badge ${badgeClass}`} style={{ fontSize: 10 }}>
                           {badgeLabel}
                         </span>
+                        {t.isBaki && (
+                          <span
+                            className={`badge ${t.bakiType === 'payable' ? 'amber' : 'red'}`}
+                            style={{ fontSize: 10, marginLeft: 4 }}
+                          >
+                            {t.bakiType === 'payable' ? `আমি দেনা: ${taka(t.bakiAmount)}` : `পাওনা: ${taka(t.bakiAmount)}`}
+                          </span>
+                        )}
                         <div style={{ fontSize: 12, fontWeight: 'bold', marginTop: 2 }}>{t.description}</div>
+                        {t.isBaki && (t.customerName || t.customerPhone) && (
+                          <div style={{ fontSize: 11, color: '#9a3412', fontWeight: 600 }}>
+                            👤 {t.customerName} {t.customerPhone ? `(${t.customerPhone})` : ''}
+                            {t.dueDate ? ` • 📅 ${new Date(t.dueDate).toLocaleDateString('bn-BD')}` : ''}
+                          </div>
+                        )}
                         {t.ref && <div style={{ fontSize: 11, color: 'var(--muted)' }}>রেফ/পার্টনার: {t.ref}</div>}
                         {isB2bIn && (
                           <div style={{ fontSize: 11, color: '#16a34a', fontWeight: 'bold' }}>

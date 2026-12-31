@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { connectDB } from '@/lib/db';
-import { Bkash, BkashAccount } from '@/lib/models';
+import { Bkash, BkashAccount, Baki, Customer } from '@/lib/models';
 import { getSessionUserId } from '@/lib/auth';
 
 export async function GET() {
@@ -75,9 +75,41 @@ export async function POST(req) {
     profit = 0,
     paymentSource = 'sim_balance',
     ref = '',
+    isBaki = false,
+    bakiType = '', // 'receivable' (কাস্টমার পরে দেবে - পাওনা) | 'payable' (আমি বাকি রাখলাম - দেনা)
+    bakiAmount = 0,
+    customerName = '',
+    customerPhone = '',
+    dueDate = '',
   } = body;
 
   const amt = Number(amount) || 0;
+  const dueFlag = Boolean(isBaki);
+  const bakiAmt = dueFlag ? Math.max(0, Number(bakiAmount) || 0) : 0;
+  const resolvedBakiType =
+    dueFlag && (bakiType === 'payable' || bakiType === 'receivable')
+      ? bakiType
+      : dueFlag && ['balance_in', 'cust_cashout', 'agent_cashout'].includes(type)
+      ? 'payable'
+      : dueFlag
+      ? 'receivable'
+      : '';
+
+  const cleanCustName = String(customerName || '').trim();
+  const cleanCustPhone = String(customerPhone || ref || '').trim();
+  const parsedDueDate = dueDate ? new Date(dueDate) : null;
+  const validDueDate = parsedDueDate && !isNaN(parsedDueDate.getTime()) ? parsedDueDate : null;
+
+  // Validate required fields BEFORE updating SIM balance when transaction involves baki
+  if (dueFlag && bakiAmt > 0) {
+    if (!cleanCustName || !cleanCustPhone) {
+      return NextResponse.json(
+        { error: 'বাকির হিসাব রাখতে গ্রাহকের নাম এবং মোবাইল নম্বর অবশ্যই দিন!' },
+        { status: 400 }
+      );
+    }
+  }
+
   let balanceAfter = 0;
   let targetAccount = null;
 
@@ -111,6 +143,46 @@ export async function POST(req) {
     calculatedProfit = -Math.abs(amt);
   }
 
+  // Create linked Baki record when dueFlag && bakiAmt > 0
+  // - payable (আমি কাস্টমারের টাকা বাকি রাখলাম) -> negative amount in Baki (আমাদের দেনা)
+  // - receivable (কাস্টমার পরে টাকা দেবে) -> positive amount in Baki (আমাদের পাওনা)
+  let bakiId = '';
+  if (dueFlag && bakiAmt > 0) {
+    const signedBakiAmount = resolvedBakiType === 'payable' ? -bakiAmt : bakiAmt;
+    const dueStr = validDueDate ? validDueDate.toLocaleDateString('bn-BD') : '';
+    const noteParts = [
+      resolvedBakiType === 'payable'
+        ? `বিকাশ দেনা (আমি বাকি রেখেছি)`
+        : `বিকাশ পাওনা (ব্যালেন্স দিয়েছি, পরে দিবে)`,
+    ];
+    if (targetAccount?.number || accountNumber) {
+      noteParts.push(`সিম: ${targetAccount?.number || accountNumber}`);
+    }
+    if (dueStr) noteParts.push(`তারিখ: ${dueStr}`);
+
+    const bakiDoc = await Baki.create({
+      customerName: cleanCustName,
+      customerPhone: cleanCustPhone,
+      amount: signedBakiAmount,
+      dueDate: validDueDate,
+      note: noteParts.join(' • '),
+      date: new Date(),
+    });
+    bakiId = String(bakiDoc._id);
+
+    try {
+      const existingCustomer = await Customer.findOne({
+        name: new RegExp(`^${cleanCustName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'),
+      });
+      if (!existingCustomer) {
+        await Customer.create({ name: cleanCustName, phone: cleanCustPhone });
+      } else if (cleanCustPhone && !existingCustomer.phone) {
+        existingCustomer.phone = cleanCustPhone;
+        await existingCustomer.save();
+      }
+    } catch (_) {}
+  }
+
   const t = await Bkash.create({
     bkashType: type === 'bundle_expense' ? 'personal' : bkashType,
     accountId: targetAccount ? targetAccount._id.toString() : '',
@@ -125,7 +197,14 @@ export async function POST(req) {
     profit: calculatedProfit,
     balanceAfter,
     paymentSource,
-    ref,
+    ref: ref || cleanCustPhone,
+    isBaki: dueFlag && bakiAmt > 0,
+    bakiType: dueFlag && bakiAmt > 0 ? resolvedBakiType : '',
+    bakiAmount: dueFlag && bakiAmt > 0 ? bakiAmt : 0,
+    customerName: dueFlag && bakiAmt > 0 ? cleanCustName : '',
+    customerPhone: dueFlag && bakiAmt > 0 ? cleanCustPhone : '',
+    dueDate: dueFlag && bakiAmt > 0 ? validDueDate : null,
+    bakiId,
   });
 
   return NextResponse.json({ txn: t, account: targetAccount }, { status: 201 });
@@ -151,6 +230,12 @@ export async function DELETE(req) {
       else if (isMinus) account.balance = (account.balance || 0) + txn.amount;
       await account.save();
     }
+  }
+
+  if (txn && txn.bakiId) {
+    try {
+      await Baki.findByIdAndDelete(txn.bakiId);
+    } catch (_) {}
   }
 
   await Bkash.findByIdAndDelete(id);

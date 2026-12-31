@@ -69,6 +69,7 @@ export async function POST(req) {
 }
 
 // record payment towards a baki entry or customer
+// direction: 'collect' (default, reduces positive পাওনা) | 'pay' (reduces negative দেনা)
 export async function PUT(req) {
   if (!getSessionUserId()) return NextResponse.json({ error: 'না' }, { status: 401 });
   await connectDB();
@@ -76,12 +77,32 @@ export async function PUT(req) {
   let paid = Number(body.paid) || 0;
   if (paid <= 0) return NextResponse.json({ error: 'সঠিক পরিমাণ দিন' }, { status: 400 });
 
+  const isPayDebt = body.direction === 'pay';
+
   if (body.customerName) {
-    const key = body.customerName.trim();
+    const key = body.customerName.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const records = await Baki.find({ customerName: new RegExp(`^${key}$`, 'i') }).sort({ date: 1 });
     let remainingPaid = paid;
+
+    if (isPayDebt) {
+      for (const rec of records) {
+        if (remainingPaid <= 0) break;
+        if (rec.amount >= 0) continue; // skip receivable rows
+        const debt = Math.abs(rec.amount);
+        if (debt <= remainingPaid) {
+          remainingPaid -= debt;
+          await Baki.findByIdAndDelete(rec._id);
+        } else {
+          await Baki.findByIdAndUpdate(rec._id, { $inc: { amount: remainingPaid } });
+          remainingPaid = 0;
+        }
+      }
+      return NextResponse.json({ ok: true });
+    }
+
     for (const rec of records) {
       if (remainingPaid <= 0) break;
+      if (rec.amount <= 0) continue; // skip payable rows
       if (rec.amount <= remainingPaid) {
         remainingPaid -= rec.amount;
         await Baki.findByIdAndDelete(rec._id);
@@ -95,6 +116,16 @@ export async function PUT(req) {
 
   const existing = await Baki.findById(body.id);
   if (!existing) return NextResponse.json({ error: 'রেকর্ড নেই' }, { status: 404 });
+
+  if (isPayDebt || existing.amount < 0) {
+    const newAmount = existing.amount + paid;
+    if (newAmount >= 0) {
+      await Baki.findByIdAndDelete(body.id);
+      return NextResponse.json({ ok: true, deleted: true, remaining: 0 });
+    }
+    await Baki.findByIdAndUpdate(body.id, { amount: newAmount });
+    return NextResponse.json({ ok: true, remaining: newAmount });
+  }
 
   const newAmount = existing.amount - paid;
   if (newAmount <= 0) {
