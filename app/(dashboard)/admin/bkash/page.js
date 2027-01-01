@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { taka, num } from '@/lib/money';
+import { toEnglishDigits } from '@/lib/messaging';
 import toast from 'react-hot-toast';
 
 export default function BkashPage() {
@@ -117,6 +118,20 @@ export default function BkashPage() {
   const [dailyHomeCashAmount, setDailyHomeCashAmount] = useState('');
   const [dailyHomeCashDesc, setDailyHomeCashDesc] = useState('আজকে বাড়ি থেকে আনা ক্যাশ');
 
+  // bKash Baki (কার থেকে কত পাই / আমার থেকে কে কত পায়) States
+  const [rawBakiRecords, setRawBakiRecords] = useState([]);
+  const [bakiFilter, setBakiFilter] = useState('all'); // 'all' | 'receivable' | 'payable'
+  const [bakiSearch, setBakiSearch] = useState('');
+  const [bakiShowAllShop, setBakiShowAllShop] = useState(false);
+  const [bakiSettleModal, setBakiSettleModal] = useState({ open: false, item: null, amount: '' });
+  const [showAddBakiModal, setShowAddBakiModal] = useState(false);
+  const [newBakiType, setNewBakiType] = useState('receivable'); // 'receivable' | 'payable'
+  const [newBakiName, setNewBakiName] = useState('');
+  const [newBakiPhone, setNewBakiPhone] = useState('');
+  const [newBakiAmount, setNewBakiAmount] = useState('');
+  const [newBakiDueDate, setNewBakiDueDate] = useState('');
+  const [newBakiNote, setNewBakiNote] = useState('');
+
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -165,6 +180,24 @@ export default function BkashPage() {
             balance: d.bkashDrawer.balance || 0,
           });
         }
+      })
+      .catch(() => {});
+
+    fetch('/api/baki?t=' + Date.now())
+      .then((r) => r.json())
+      .then((d) => {
+        const list = d.baki || [];
+        const flattened = [];
+        for (const group of list) {
+          if (Array.isArray(group.records) && group.records.length > 0) {
+            for (const rec of group.records) {
+              flattened.push(rec);
+            }
+          } else {
+            flattened.push(group);
+          }
+        }
+        setRawBakiRecords(flattened);
       })
       .catch(() => {});
   }
@@ -707,6 +740,210 @@ export default function BkashPage() {
   const personalAccounts = accounts.filter((a) => a.accountType === 'personal');
   const agentAccounts = accounts.filter((a) => a.accountType === 'agent');
 
+  // --- bKash Baki (কার থেকে কত পাই / আমার থেকে কে কত পায়) Logic ---
+  const bkashBakiIdSet = new Set(txns.filter((t) => t.bakiId).map((t) => String(t.bakiId)));
+  const relevantBakiRecords = rawBakiRecords.filter((rec) => {
+    const amt = Number(rec?.amount) || 0;
+    if (amt === 0) return false;
+    if (bakiShowAllShop) return true;
+    const isBkash =
+      bkashBakiIdSet.has(String(rec._id)) ||
+      String(rec.note || '').includes('বিকাশ');
+    return isBkash;
+  });
+
+  // Group separately by customerName + direction (receivable vs payable) so
+  // a customer's bKash পাওনা and দেনা never hide each other and never mix with product sales.
+  const bakiGroupMap = new Map();
+  for (const rec of relevantBakiRecords) {
+    const amt = Number(rec.amount) || 0;
+    const kind = amt > 0 ? 'receivable' : 'payable';
+    const cleanName = String(rec.customerName || 'অজানা').trim();
+    const key = `${kind}::${cleanName.toLowerCase()}`;
+    if (!bakiGroupMap.has(key)) {
+      bakiGroupMap.set(key, {
+        key,
+        kind,
+        customerName: cleanName,
+        customerPhone: rec.customerPhone || '',
+        dueDate: rec.dueDate || null,
+        totalAmount: Math.abs(amt),
+        notes: rec.note ? [rec.note] : [],
+        latestDate: rec.date || null,
+        records: [rec],
+      });
+    } else {
+      const g = bakiGroupMap.get(key);
+      g.totalAmount += Math.abs(amt);
+      if (!g.customerPhone && rec.customerPhone) g.customerPhone = rec.customerPhone;
+      if (rec.dueDate && (!g.dueDate || new Date(rec.dueDate) < new Date(g.dueDate))) {
+        g.dueDate = rec.dueDate;
+      }
+      if (rec.date && (!g.latestDate || new Date(rec.date) > new Date(g.latestDate))) {
+        g.latestDate = rec.date;
+      }
+      if (rec.note && !g.notes.includes(rec.note)) g.notes.push(rec.note);
+      g.records.push(rec);
+    }
+  }
+
+  const allBakiGroups = Array.from(bakiGroupMap.values()).sort(
+    (a, b) => new Date(b.latestDate || 0) - new Date(a.latestDate || 0)
+  );
+  const receivableGroups = allBakiGroups.filter((g) => g.kind === 'receivable');
+  const payableGroups = allBakiGroups.filter((g) => g.kind === 'payable');
+  const totalReceivable = receivableGroups.reduce((s, g) => s + g.totalAmount, 0);
+  const totalPayable = payableGroups.reduce((s, g) => s + g.totalAmount, 0);
+
+  const normalizedBakiSearch = toEnglishDigits(bakiSearch).trim().toLowerCase();
+  const filteredBakiGroups = allBakiGroups.filter((g) => {
+    if (bakiFilter !== 'all' && g.kind !== bakiFilter) return false;
+    if (!normalizedBakiSearch) return true;
+    const hay = toEnglishDigits(
+      `${g.customerName} ${g.customerPhone} ${g.notes.join(' ')}`
+    ).toLowerCase();
+    return hay.includes(normalizedBakiSearch);
+  });
+
+  function scrollToBakiSection(filterMode = null) {
+    if (filterMode) setBakiFilter(filterMode);
+    const el = document.getElementById('bkash-baki-section');
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function openBakiSettleModal(item) {
+    setBakiSettleModal({
+      open: true,
+      item,
+      amount: item ? String(item.totalAmount) : '',
+    });
+  }
+
+  async function handleSubmitBakiSettle(e) {
+    e.preventDefault();
+    const item = bakiSettleModal.item;
+    if (!item) return;
+    const payAmt = Number(bakiSettleModal.amount);
+    if (!payAmt || payAmt <= 0) {
+      toast.error('সঠিক টাকার পরিমাণ লিখুন');
+      return;
+    }
+    if (payAmt > item.totalAmount) {
+      toast.error(`সর্বোচ্চ ${taka(item.totalAmount)} পর্যন্ত দিতে পারবেন`);
+      return;
+    }
+
+    const direction = item.kind === 'payable' ? 'pay' : 'collect';
+    const sortedRecords = [...item.records].sort(
+      (a, b) => new Date(a.date || 0) - new Date(b.date || 0)
+    );
+
+    let remaining = payAmt;
+    setLoading(true);
+    try {
+      for (const rec of sortedRecords) {
+        if (remaining <= 0) break;
+        const recAbs = Math.abs(Number(rec.amount) || 0);
+        if (recAbs <= 0) continue;
+        const chunk = Math.min(remaining, recAbs);
+        const res = await fetch('/api/baki', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: rec._id,
+            paid: chunk,
+            direction,
+          }),
+        });
+        if (!res.ok) {
+          throw new Error('হিসাব আপডেট করা যায়নি');
+        }
+        remaining -= chunk;
+      }
+      toast.success(
+        direction === 'pay'
+          ? `✅ ${item.customerName}-কে ${taka(payAmt)} পরিশোধ করা হয়েছে!`
+          : `✅ ${item.customerName} থেকে ${taka(payAmt)} জমা নেওয়া হয়েছে!`
+      );
+      setBakiSettleModal({ open: false, item: null, amount: '' });
+      loadData();
+    } catch (err) {
+      toast.error(err.message || 'সমস্যা হয়েছে, আবার চেষ্টা করুন');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleDeleteBakiGroup(item) {
+    if (!item) return;
+    if (!confirm(`${item.customerName}-এর ${taka(item.totalAmount)} ${item.kind === 'payable' ? 'দেনা' : 'পাওনা'} তালিকা থেকে মুছে ফেলতে চান?`)) {
+      return;
+    }
+    setLoading(true);
+    try {
+      for (const rec of item.records) {
+        await fetch(`/api/baki?id=${rec._id}`, { method: 'DELETE' });
+      }
+      toast.success('রেকর্ড মুছে ফেলা হয়েছে');
+      loadData();
+    } catch {
+      toast.error('মুছতে সমস্যা হয়েছে');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function openAddBakiModal(type = 'receivable') {
+    setNewBakiType(type);
+    setNewBakiName('');
+    setNewBakiPhone('');
+    setNewBakiAmount('');
+    setNewBakiDueDate('');
+    setNewBakiNote('');
+    setShowAddBakiModal(true);
+  }
+
+  async function handleCreateBkashBaki(e) {
+    e.preventDefault();
+    const amt = Number(newBakiAmount);
+    if (!newBakiName.trim() || !newBakiPhone.trim()) {
+      toast.error('নাম এবং মোবাইল নম্বর অবশ্যই দিন');
+      return;
+    }
+    if (!amt || amt <= 0) {
+      toast.error('সঠিক টাকার পরিমাণ লিখুন');
+      return;
+    }
+    const isPayable = newBakiType === 'payable';
+    const noteBase = isPayable ? 'বিকাশ দেনা (আমি বাকি রেখেছি)' : 'বিকাশ পাওনা (পরে দিবে)';
+    const fullNote = newBakiNote.trim() ? `${noteBase} • ${newBakiNote.trim()}` : noteBase;
+
+    setLoading(true);
+    const res = await fetch('/api/baki', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customerName: newBakiName.trim(),
+        customerPhone: newBakiPhone.trim(),
+        dueDate: newBakiDueDate || null,
+        amount: isPayable ? -amt : amt,
+        note: fullNote,
+      }),
+    });
+    setLoading(false);
+    if (!res.ok) {
+      toast.error('তালিকায় যোগ করতে সমস্যা হয়েছে');
+      return;
+    }
+    toast.success(
+      isPayable
+        ? `✅ দেনা তালিকায় ${newBakiName.trim()} (${taka(amt)}) যোগ হয়েছে!`
+        : `✅ পাওনা তালিকায় ${newBakiName.trim()} (${taka(amt)}) যোগ হয়েছে!`
+    );
+    setShowAddBakiModal(false);
+    loadData();
+  }
+
   return (
     <div>
       {/* Top Header */}
@@ -718,6 +955,9 @@ export default function BkashPage() {
           </div>
         </div>
         <div className="flex" style={{ gap: 8, flexWrap: 'wrap' }}>
+          <button className="btn" style={{ background: '#0f172a', color: '#fff' }} onClick={() => scrollToBakiSection()}>
+            🧾 পাওনা/দেনা ({allBakiGroups.length})
+          </button>
           <Link href="/admin/bkash-b2b" className="btn blue">
             🤝 পার্টনার ও ব্যাংক হিসাব (B2B)
           </Link>
@@ -789,6 +1029,87 @@ export default function BkashPage() {
           </div>
           <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
             গ্রস {taka(stats.monthlyGrossProfit)} − বান্ডেল {taka(stats.monthlyBundleExpenses)}
+          </div>
+        </div>
+      </div>
+
+      {/* Quick bKash পাওনা ও দেনা Summary Strip */}
+      <div
+        className="card mb"
+        style={{
+          marginBottom: 16,
+          padding: '12px 16px',
+          border: '1.5px solid #cbd5e1',
+          background: '#f8fafc',
+        }}
+      >
+        <div className="flex between align-center" style={{ gap: 10, flexWrap: 'wrap' }}>
+          <div className="flex" style={{ gap: 12, flexWrap: 'wrap', flex: 1 }}>
+            <button
+              type="button"
+              onClick={() => scrollToBakiSection('receivable')}
+              style={{
+                flex: '1 1 200px',
+                textAlign: 'left',
+                border: '1.5px solid #86efac',
+                background: '#f0fdf4',
+                borderRadius: 10,
+                padding: '10px 14px',
+                cursor: 'pointer',
+              }}
+            >
+              <div style={{ fontSize: 12, fontWeight: 700, color: '#166534' }}>
+                📥 কার থেকে কত পাই (পাওনা)
+              </div>
+              <div style={{ fontSize: 22, fontWeight: 800, color: '#15803d', marginTop: 2 }}>
+                {taka(totalReceivable)}
+              </div>
+              <div style={{ fontSize: 11.5, color: '#166534' }}>
+                {receivableGroups.length} জন • দেখতে ও জমা নিতে ক্লিক করুন
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => scrollToBakiSection('payable')}
+              style={{
+                flex: '1 1 200px',
+                textAlign: 'left',
+                border: '1.5px solid #fdba74',
+                background: '#fff7ed',
+                borderRadius: 10,
+                padding: '10px 14px',
+                cursor: 'pointer',
+              }}
+            >
+              <div style={{ fontSize: 12, fontWeight: 700, color: '#9a3412' }}>
+                📤 আমার থেকে কে কত পায় (দেনা)
+              </div>
+              <div style={{ fontSize: 22, fontWeight: 800, color: '#c2410c', marginTop: 2 }}>
+                {taka(totalPayable)}
+              </div>
+              <div style={{ fontSize: 11.5, color: '#9a3412' }}>
+                {payableGroups.length} জন • দেখতে ও পরিশোধ করতে ক্লিক করুন
+              </div>
+            </button>
+          </div>
+
+          <div className="flex" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn sm"
+              style={{ background: '#0f172a', color: '#fff', fontWeight: 'bold' }}
+              onClick={() => scrollToBakiSection('all')}
+            >
+              📋 তালিকা দেখুন
+            </button>
+            <button
+              type="button"
+              className="btn sm green"
+              onClick={() => openAddBakiModal('receivable')}
+            >
+              + নতুন পাওনা / দেনা
+            </button>
           </div>
         </div>
       </div>
@@ -2129,6 +2450,195 @@ export default function BkashPage() {
         </div>
       </div>
 
+      {/* ================= bKash পাওনা ও দেনা তালিকা (List View with Collect & Pay) ================= */}
+      <div id="bkash-baki-section" className="card mt" style={{ marginTop: 18, borderTop: '4px solid #0f172a' }}>
+        <div className="flex between align-center" style={{ flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+          <div>
+            <h3 style={{ margin: 0 }}>🧾 বিকাশ পাওনা ও দেনা তালিকা</h3>
+            <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+              কার থেকে কত পাবেন (জমা নিন) এবং আপনার থেকে কে কত পায় (পরিশোধ করুন)
+            </div>
+          </div>
+
+          <div className="flex" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn sm green"
+              onClick={() => openAddBakiModal('receivable')}
+            >
+              + পাওনা লিখুন
+            </button>
+            <button
+              type="button"
+              className="btn sm"
+              style={{ background: '#d97706', color: '#fff' }}
+              onClick={() => openAddBakiModal('payable')}
+            >
+              + দেনা লিখুন
+            </button>
+            <Link href="/admin/baki" className="btn sm gray">
+              সম্পূর্ণ বাকি খাতা →
+            </Link>
+          </div>
+        </div>
+
+        {/* Filter Pills + Search + Toggle */}
+        <div className="flex between align-center" style={{ gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
+          <div className="flex" style={{ gap: 6, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className={`btn sm ${bakiFilter === 'all' ? 'blue' : 'gray'}`}
+              onClick={() => setBakiFilter('all')}
+            >
+              সব ({allBakiGroups.length})
+            </button>
+            <button
+              type="button"
+              className={`btn sm ${bakiFilter === 'receivable' ? 'green' : 'gray'}`}
+              onClick={() => setBakiFilter('receivable')}
+            >
+              📥 কার থেকে পাই ({receivableGroups.length}) • {taka(totalReceivable)}
+            </button>
+            <button
+              type="button"
+              className={`btn sm ${bakiFilter === 'payable' ? 'red' : 'gray'}`}
+              style={{ background: bakiFilter === 'payable' ? '#d97706' : undefined }}
+              onClick={() => setBakiFilter('payable')}
+            >
+              📤 কে পায় / দেনা ({payableGroups.length}) • {taka(totalPayable)}
+            </button>
+          </div>
+
+          <div className="flex align-center" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <input
+              type="text"
+              placeholder="নাম বা নম্বর খুঁজুন..."
+              value={bakiSearch}
+              onChange={(e) => setBakiSearch(e.target.value)}
+              style={{ width: 210, maxWidth: '100%', padding: '7px 10px', borderRadius: 8, border: '1px solid var(--border)' }}
+            />
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer', margin: 0, color: 'var(--muted)' }}>
+              <input
+                type="checkbox"
+                checked={bakiShowAllShop}
+                onChange={(e) => setBakiShowAllShop(e.target.checked)}
+              />
+              সব দোকানের বাকি দেখাও
+            </label>
+          </div>
+        </div>
+
+        {/* Clean Responsive List */}
+        {filteredBakiGroups.length === 0 ? (
+          <div className="empty" style={{ padding: '24px 16px' }}>
+            {bakiSearch.trim()
+              ? '🔍 এই নামে বা নম্বরে কোনো পাওনা/দেনা পাওয়া যায়নি'
+              : bakiShowAllShop
+              ? '✅ কোনো বাকি বা দেনা নেই!'
+              : '✅ বিকাশের কোনো পাওনা বা দেনা নেই! উপরের "+ পাওনা লিখুন" বা "+ দেনা লিখুন" বাটনে ক্লিক করে যোগ করতে পারেন।'}
+          </div>
+        ) : (
+          <div style={{ display: 'grid', gap: 10 }}>
+            {filteredBakiGroups.map((item) => {
+              const isPayable = item.kind === 'payable';
+              return (
+                <div
+                  key={item.key}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: 12,
+                    padding: '12px 14px',
+                    borderRadius: 10,
+                    background: isPayable ? '#fff7ed' : '#f0fdf4',
+                    border: `1.5px solid ${isPayable ? '#fdba74' : '#86efac'}`,
+                  }}
+                >
+                  <div style={{ flex: '1 1 220px', minWidth: 0 }}>
+                    <div className="flex align-center" style={{ gap: 6, flexWrap: 'wrap' }}>
+                      <span
+                        className={`badge ${isPayable ? 'amber' : 'green'}`}
+                        style={{ fontSize: 11 }}
+                      >
+                        {isPayable ? '📤 আমি দেবো (দেনা)' : '📥 আমি পাবো (পাওনা)'}
+                      </span>
+                      <b style={{ fontSize: 15.5, color: '#0f172a' }}>{item.customerName}</b>
+                      {item.records.length > 1 && (
+                        <span className="muted" style={{ fontSize: 11 }}>
+                          ({item.records.length} টি হিসাব)
+                        </span>
+                      )}
+                    </div>
+
+                    <div style={{ fontSize: 12.5, color: '#334155', marginTop: 4, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                      {item.customerPhone && (
+                        <a href={`tel:${item.customerPhone}`} style={{ color: '#2563eb', textDecoration: 'none', fontWeight: 600 }}>
+                          📞 {item.customerPhone}
+                        </a>
+                      )}
+                      {item.dueDate && (
+                        <span style={{ color: isPayable ? '#c2410c' : '#b91c1c', fontWeight: 600 }}>
+                          📅 তারিখ: {new Date(item.dueDate).toLocaleDateString('bn-BD')}
+                        </span>
+                      )}
+                      {item.latestDate && (
+                        <span className="muted">
+                          সর্বশেষ: {new Date(item.latestDate).toLocaleDateString('bn-BD')}
+                        </span>
+                      )}
+                    </div>
+
+                    {item.notes.length > 0 && (
+                      <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 3 }}>
+                        {item.notes.join(' | ')}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex align-center" style={{ gap: 10, flexWrap: 'wrap' }}>
+                    <div style={{ textAlign: 'right', minWidth: 96 }}>
+                      <div style={{ fontSize: 11, color: isPayable ? '#9a3412' : '#166534', fontWeight: 600 }}>
+                        {isPayable ? 'পরিশোধযোগ্য' : 'প্রাপ্য'}
+                      </div>
+                      <div style={{ fontSize: 20, fontWeight: 800, color: isPayable ? '#c2410c' : '#15803d' }}>
+                        {taka(item.totalAmount)}
+                      </div>
+                    </div>
+
+                    <div className="flex" style={{ gap: 6 }}>
+                      <button
+                        type="button"
+                        className={`btn sm ${isPayable ? 'red' : 'green'}`}
+                        style={{
+                          background: isPayable ? '#d97706' : '#16a34a',
+                          color: '#fff',
+                          fontWeight: 'bold',
+                        }}
+                        onClick={() => openBakiSettleModal(item)}
+                        disabled={loading}
+                      >
+                        {isPayable ? '💸 পরিশোধ করুন' : '💵 জমা নিন'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn sm gray"
+                        title="তালিকা থেকে মুছুন"
+                        onClick={() => handleDeleteBakiGroup(item)}
+                        disabled={loading}
+                      >
+                        🗑
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
       {/* Add New Account Modal */}
       {showAccModal && (
         <div
@@ -2333,6 +2843,247 @@ export default function BkashPage() {
                   {loading ? 'আপডেট হচ্ছে...' : '💾 ব্যালেন্স সংরক্ষণ করুন'}
                 </button>
                 <button type="button" className="btn gray" onClick={() => setEditingAccount(null)}>
+                  বাতিল
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* bKash Baki Settle Modal (জমা নিন / পরিশোধ করুন) */}
+      {bakiSettleModal.open && bakiSettleModal.item && (() => {
+        const it = bakiSettleModal.item;
+        const isPayable = it.kind === 'payable';
+        return (
+          <div
+            style={{
+              position: 'fixed',
+              inset: 0,
+              background: 'rgba(0,0,0,0.5)',
+              display: 'flex',
+              justifyContent: 'center',
+              alignItems: 'center',
+              zIndex: 9999,
+              padding: 12,
+            }}
+            onClick={() => setBakiSettleModal({ open: false, item: null, amount: '' })}
+          >
+            <div
+              className="card"
+              style={{ width: '440px', maxWidth: '100%', background: '#fff' }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex between align-center mb8">
+                <h3 style={{ margin: 0, color: isPayable ? '#c2410c' : '#15803d' }}>
+                  {isPayable ? '💸 দেনা পরিশোধ করুন' : '💵 পাওনা টাকা জমা নিন'}
+                </h3>
+                <button
+                  type="button"
+                  className="btn sm text gray"
+                  onClick={() => setBakiSettleModal({ open: false, item: null, amount: '' })}
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div
+                style={{
+                  background: isPayable ? '#fff7ed' : '#f0fdf4',
+                  border: `1px solid ${isPayable ? '#fdba74' : '#86efac'}`,
+                  borderRadius: 8,
+                  padding: '10px 12px',
+                  fontSize: 13,
+                  marginBottom: 12,
+                }}
+              >
+                <div><b>নাম:</b> {it.customerName} {it.customerPhone ? `(${it.customerPhone})` : ''}</div>
+                <div style={{ marginTop: 3 }}>
+                  <b>{isPayable ? 'মোট দেনা (আমি দেবো):' : 'মোট পাওনা (আমি পাবো):'}</b>{' '}
+                  <b style={{ color: isPayable ? '#c2410c' : '#15803d', fontSize: 16 }}>
+                    {taka(it.totalAmount)}
+                  </b>
+                </div>
+              </div>
+
+              <form className="form-grid" onSubmit={handleSubmitBakiSettle}>
+                <div>
+                  <label style={{ fontWeight: 'bold' }}>
+                    {isPayable ? 'কত টাকা পরিশোধ করছেন? (৳) *' : 'কত টাকা জমা নিচ্ছেন? (৳) *'}
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    max={it.totalAmount}
+                    step="0.01"
+                    value={bakiSettleModal.amount}
+                    onChange={(e) => setBakiSettleModal({ ...bakiSettleModal, amount: e.target.value })}
+                    style={{ fontSize: 18, fontWeight: 'bold' }}
+                    required
+                    autoFocus
+                  />
+                  <div className="flex" style={{ gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn sm gray"
+                      onClick={() => setBakiSettleModal({ ...bakiSettleModal, amount: String(it.totalAmount) })}
+                    >
+                      পুরো টাকা ({taka(it.totalAmount)})
+                    </button>
+                    {it.totalAmount > 100 && (
+                      <button
+                        type="button"
+                        className="btn sm gray"
+                        onClick={() => setBakiSettleModal({ ...bakiSettleModal, amount: String(Math.round(it.totalAmount / 2)) })}
+                      >
+                        অর্ধেক ({taka(Math.round(it.totalAmount / 2))})
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div style={{ fontSize: 11.5, color: '#64748b' }}>
+                  ℹ️ {isPayable ? 'পরিশোধিত টাকা বাকি খাতা থেকে দেনা কমাবে।' : 'জমাকৃত টাকা বাকি খাতা থেকে পাওনা কমাবে।'} পুরো টাকা দিলে তালিকা থেকে স্বয়ংক্রিয়ভাবে ক্লোজ হয়ে যাবে।
+                </div>
+
+                <div className="flex gap mt">
+                  <button
+                    type="submit"
+                    className={`btn ${isPayable ? 'red' : 'green'}`}
+                    style={{ flex: 1, fontWeight: 'bold', background: isPayable ? '#d97706' : '#16a34a' }}
+                    disabled={loading}
+                  >
+                    {loading
+                      ? 'সংরক্ষণ হচ্ছে...'
+                      : isPayable
+                      ? '💸 পরিশোধ নিশ্চিত করুন'
+                      : '💵 জমা নিশ্চিত করুন'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn gray"
+                    onClick={() => setBakiSettleModal({ open: false, item: null, amount: '' })}
+                  >
+                    বাতিল
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Add Manual bKash পাওনা / দেনা Modal */}
+      {showAddBakiModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.5)',
+            display: 'flex',
+            justifyContent: 'center',
+            alignItems: 'center',
+            zIndex: 9999,
+            padding: 12,
+          }}
+          onClick={() => setShowAddBakiModal(false)}
+        >
+          <div
+            className="card"
+            style={{ width: '460px', maxWidth: '100%', background: '#fff' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex between align-center mb8">
+              <h3 style={{ margin: 0 }}>
+                {newBakiType === 'payable' ? '📤 নতুন দেনা লিখুন (আমি দেবো)' : '📥 নতুন পাওনা লিখুন (আমি পাবো)'}
+              </h3>
+              <button type="button" className="btn sm text gray" onClick={() => setShowAddBakiModal(false)}>
+                ✕
+              </button>
+            </div>
+
+            <div className="flex" style={{ gap: 8, marginBottom: 12 }}>
+              <button
+                type="button"
+                className={`btn sm ${newBakiType === 'receivable' ? 'green' : 'gray'}`}
+                style={{ flex: 1 }}
+                onClick={() => setNewBakiType('receivable')}
+              >
+                📥 আমি পাবো (পাওনা)
+              </button>
+              <button
+                type="button"
+                className={`btn sm ${newBakiType === 'payable' ? 'red' : 'gray'}`}
+                style={{ flex: 1, background: newBakiType === 'payable' ? '#d97706' : undefined }}
+                onClick={() => setNewBakiType('payable')}
+              >
+                📤 আমি দেবো (দেনা)
+              </button>
+            </div>
+
+            <form className="form-grid" onSubmit={handleCreateBkashBaki}>
+              <div>
+                <label style={{ fontWeight: 'bold' }}>নাম *</label>
+                <input
+                  required
+                  placeholder="গ্রাহকের / ব্যক্তির নাম"
+                  value={newBakiName}
+                  onChange={(e) => setNewBakiName(e.target.value)}
+                  autoFocus
+                />
+              </div>
+
+              <div>
+                <label style={{ fontWeight: 'bold' }}>মোবাইল নম্বর *</label>
+                <input
+                  required
+                  placeholder="01XXXXXXXXX"
+                  value={newBakiPhone}
+                  onChange={(e) => setNewBakiPhone(e.target.value)}
+                />
+              </div>
+
+              <div>
+                <label style={{ fontWeight: 'bold' }}>টাকার পরিমাণ (৳) *</label>
+                <input
+                  type="number"
+                  min="1"
+                  required
+                  placeholder="যেমন: ১০০০"
+                  value={newBakiAmount}
+                  onChange={(e) => setNewBakiAmount(e.target.value)}
+                  style={{ fontSize: 17, fontWeight: 'bold' }}
+                />
+              </div>
+
+              <div>
+                <label>পরিশোধের তারিখ (ঐচ্ছিক)</label>
+                <input
+                  type="date"
+                  value={newBakiDueDate}
+                  onChange={(e) => setNewBakiDueDate(e.target.value)}
+                />
+              </div>
+
+              <div>
+                <label>বিবরণ / নোট (ঐচ্ছিক)</label>
+                <input
+                  placeholder="যেমন: ব্যালেন্স দিয়েছি পরে দিবে"
+                  value={newBakiNote}
+                  onChange={(e) => setNewBakiNote(e.target.value)}
+                />
+              </div>
+
+              <div className="flex gap mt">
+                <button
+                  type="submit"
+                  className={`btn ${newBakiType === 'payable' ? 'red' : 'green'}`}
+                  style={{ flex: 1, fontWeight: 'bold', background: newBakiType === 'payable' ? '#d97706' : '#16a34a' }}
+                  disabled={loading}
+                >
+                  {loading ? 'সংরক্ষণ হচ্ছে...' : '💾 তালিকায় যোগ করুন'}
+                </button>
+                <button type="button" className="btn gray" onClick={() => setShowAddBakiModal(false)}>
                   বাতিল
                 </button>
               </div>

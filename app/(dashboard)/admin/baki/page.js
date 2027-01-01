@@ -21,9 +21,11 @@ export default function BakiPage() {
   // Modal & Details States for Baki Page
   const [selectedCustomer, setSelectedCustomer] = useState(null);
   const [salesHistory, setSalesHistory] = useState([]);
+  const [rechargeHistory, setRechargeHistory] = useState([]);
+  const [bkashHistory, setBkashHistory] = useState([]);
   const [customerBakiRecords, setCustomerBakiRecords] = useState([]);
   const [loadingDetails, setLoadingDetails] = useState(false);
-  const [activeTab, setActiveTab] = useState('purchases'); // purchases | baki | edit
+  const [activeTab, setActiveTab] = useState('all'); // all | purchases | baki | edit
   
   // Edit Profile Form State
   const [editForm, setEditForm] = useState({ name: '', phone: '' });
@@ -60,11 +62,15 @@ export default function BakiPage() {
   }
 
   async function openCustomerProfile(customerName) {
-    setActiveTab('purchases');
+    setActiveTab('all');
     setLoadingDetails(true);
     setEditMsg(null);
     setBakiMsg(null);
     setNewBakiForm({ amount: '', note: '' });
+    setSalesHistory([]);
+    setRechargeHistory([]);
+    setBkashHistory([]);
+    setCustomerBakiRecords([]);
 
     // Since we only have the name from Baki record initially, fetch customer info by name
     const encodedName = encodeURIComponent(customerName);
@@ -72,12 +78,14 @@ export default function BakiPage() {
     setSelectedCustomer({ name: customerName, phone: '' });
 
     try {
-      const res = await fetch(`/api/customers/${encodedName}`);
+      const res = await fetch(`/api/customers/${encodedName}?t=${Date.now()}`);
       const data = await res.json();
       if (res.ok && data.customer) {
         setSelectedCustomer(data.customer);
         setEditForm({ name: data.customer.name, phone: data.customer.phone || '' });
         setSalesHistory(data.sales || []);
+        setRechargeHistory(data.recharges || []);
+        setBkashHistory(data.bkashTxns || []);
         setCustomerBakiRecords(data.bakiRecords || []);
       } else {
         // Fallback if API couldn't find/create
@@ -357,22 +365,40 @@ export default function BakiPage() {
           </div>
 
           <div className="table-wrap mt8">
-            <table>
-              <thead><tr><th>নাম</th><th>টাকা</th><th>নোট</th><th>অ্যাকশন</th></tr></thead>
+            <table style={{ tableLayout: 'fixed', width: '100%', minWidth: 520 }}>
+              <thead>
+                <tr>
+                  <th style={{ width: '32%' }}>নাম</th>
+                  <th style={{ width: '18%' }}>টাকা</th>
+                  <th style={{ width: '24%' }}>নোট</th>
+                  <th style={{ width: '26%' }}>অ্যাকশন</th>
+                </tr>
+              </thead>
               <tbody>
-                {filteredBaki.map((b) => (
+                {filteredBaki.map((b) => {
+                  const recCount = Array.isArray(b.records) ? b.records.length : 1;
+                  const shortNote = (Array.isArray(b.notes) && b.notes.filter(Boolean)[0]) || b.note || '—';
+                  return (
                   <tr key={b._id}>
-                    <td>
+                    <td style={{ overflow: 'hidden', verticalAlign: 'middle' }}>
                       <b 
-                        style={{ cursor: 'pointer', color: 'var(--primary)', textDecoration: 'underline' }} 
+                        style={{ cursor: 'pointer', color: 'var(--primary)', textDecoration: 'underline', wordBreak: 'break-word' }} 
                         onClick={() => openCustomerProfile(b.customerName)}
-                        title="কাস্টমার প্রোফাইল ও ক্রয় ইতিহাস দেখতে ক্লিক করুন"
+                        title="কাস্টমার প্রোফাইল ও সম্পূর্ণ ইতিহাস দেখতে ক্লিক করুন"
                       >
                         {b.customerName}
                       </b>
-                      <div className="muted" style={{ fontSize: 12 }}>{b.customerPhone}</div>
+                      {b.customerPhone && (
+                        <div className="muted" style={{ fontSize: 11.5 }}>{b.customerPhone}</div>
+                      )}
                       {b.customerAddress && (
-                        <div className="muted" style={{ fontSize: 11 }}>📍 {b.customerAddress}</div>
+                        <div
+                          className="muted"
+                          title={b.customerAddress}
+                          style={{ fontSize: 11, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+                        >
+                          📍 {b.customerAddress}
+                        </div>
                       )}
                       {b.dueDate && b.amount > 0 && (
                         <div
@@ -383,22 +409,41 @@ export default function BakiPage() {
                             color: new Date(b.dueDate) < new Date() ? '#b91c1c' : '#92400e',
                           }}
                         >
-                          📅 কবে দিবে: {formatBnDate(b.dueDate)}
+                          📅 {formatBnDate(b.dueDate)}
                         </div>
                       )}
                     </td>
-                    <td className={b.amount > 0 ? 'amber' : 'red'}>
+                    <td className={b.amount > 0 ? 'amber' : 'red'} style={{ verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
                       <b>{b.amount > 0 ? taka(b.amount) : '−' + taka(-b.amount)}</b>
                     </td>
-                    <td className="muted">{b.note}</td>
-                    <td>
-                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <td
+                      className="muted"
+                      style={{ verticalAlign: 'middle', cursor: 'pointer', overflow: 'hidden' }}
+                      onClick={() => openCustomerProfile(b.customerName)}
+                      title={b.note || 'বিস্তারিত দেখতে ক্লিক করুন'}
+                    >
+                      <div
+                        style={{
+                          fontSize: 12.5,
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                      >
+                        {shortNote}
+                      </div>
+                      <div style={{ fontSize: 11, marginTop: 2, color: 'var(--primary)', fontWeight: 600 }}>
+                        {recCount > 1 ? `${recCount}টি হিসাব • ` : ''}বিস্তারিত দেখুন →
+                      </div>
+                    </td>
+                    <td style={{ verticalAlign: 'middle' }}>
+                      <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
                         <button 
                           className="btn sm" 
                           onClick={() => openCustomerProfile(b.customerName)}
-                          title="বিস্তারিত খতিয়ান"
+                          title="কবে কী কী কত টাকার নিলো সব দেখুন"
                         >
-                          👁️
+                          👁️ বিস্তারিত
                         </button>
                         {b.amount > 0 && (
                           <button
@@ -416,7 +461,8 @@ export default function BakiPage() {
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
                 {filteredBaki.length === 0 && (
                   <tr>
                     <td colSpan={4} className="empty">
@@ -600,14 +646,100 @@ export default function BakiPage() {
           </div>
         </div>
       )}
-      {selectedCustomer && (
+      {selectedCustomer && (() => {
+        const totalCustomerBaki = customerBakiRecords.reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
+        const bakiById = new Map(customerBakiRecords.map((r) => [String(r._id), r]));
+        const linkedBakiIds = new Set();
+
+        const timeline = [];
+        for (const s of salesHistory) {
+          if (s.bakiId) linkedBakiIds.add(String(s.bakiId));
+          const liveBaki = s.bakiId ? bakiById.get(String(s.bakiId)) : null;
+          timeline.push({
+            key: `sale-${s._id}`,
+            kind: 'sale',
+            date: s.date || s.createdAt,
+            title: 'পণ্য বিক্রি',
+            items: s.items || [],
+            total: Number(s.totalAmount) || 0,
+            paid: Number(s.paidAmount) || 0,
+            due: liveBaki ? Math.abs(Number(liveBaki.amount) || 0) : (Number(s.dueAmount) || 0),
+            note: s.note || '',
+            dueDate: s.dueDate || liveBaki?.dueDate || null,
+            paymentMethod: s.paymentMethod || 'cash',
+          });
+        }
+        for (const r of rechargeHistory) {
+          if (r.bakiId) linkedBakiIds.add(String(r.bakiId));
+          const liveBaki = r.bakiId ? bakiById.get(String(r.bakiId)) : null;
+          const paidVal = typeof r.paidAmount === 'number' ? r.paidAmount : (r.isBaki ? 0 : Number(r.amount) || 0);
+          timeline.push({
+            key: `rech-${r._id}`,
+            kind: 'recharge',
+            date: r.date || r.createdAt,
+            title: `রিচার্জ (${r.operator || ''})`,
+            desc: `${r.phone || ''} • ${r.rechargeType === 'package' ? 'প্যাকেজ' : 'রেগুলার'}`,
+            total: Number(r.amount) || 0,
+            paid: paidVal,
+            due: liveBaki ? Math.abs(Number(liveBaki.amount) || 0) : (Number(r.dueAmount) || 0),
+            note: r.note || '',
+            dueDate: liveBaki?.dueDate || null,
+          });
+        }
+        for (const bk of bkashHistory) {
+          if (bk.bakiId) linkedBakiIds.add(String(bk.bakiId));
+          const liveBaki = bk.bakiId ? bakiById.get(String(bk.bakiId)) : null;
+          const isPayable = bk.bakiType === 'payable';
+          timeline.push({
+            key: `bkash-${bk._id}`,
+            kind: 'bkash',
+            date: bk.date || bk.createdAt,
+            title: isPayable ? 'বিকাশ (আমি দেনা)' : 'বিকাশ (পাওনা)',
+            desc: bk.description || bk.accountNumber || '',
+            total: Number(bk.amount) || 0,
+            paid: Number(bk.cashAmount) || 0,
+            due: liveBaki ? Math.abs(Number(liveBaki.amount) || 0) : (Number(bk.bakiAmount) || 0),
+            isPayable,
+            note: bk.accountNumber ? `সিম: ${bk.accountNumber}` : '',
+            dueDate: bk.dueDate || liveBaki?.dueDate || null,
+          });
+        }
+        for (const b of customerBakiRecords) {
+          if (linkedBakiIds.has(String(b._id))) continue;
+          const amt = Number(b.amount) || 0;
+          timeline.push({
+            key: `baki-${b._id}`,
+            kind: 'manual',
+            date: b.date || b.createdAt,
+            title: amt < 0 ? 'ম্যানুয়াল দেনা' : 'ম্যানুয়াল বাকি',
+            desc: b.note || 'বাকি এন্ট্রি',
+            total: Math.abs(amt),
+            due: Math.abs(amt),
+            isPayable: amt < 0,
+            dueDate: b.dueDate || null,
+            bakiId: b._id,
+          });
+        }
+        timeline.sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
+
+        return (
         <div className="modal-backdrop" onClick={() => setSelectedCustomer(null)}>
           <div className="modal-container" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
+            <div className="modal-header" style={{ flexWrap: 'wrap', gap: 10 }}>
               <div>
-                <h3 style={{ margin: 0 }}>👤 {selectedCustomer.name} এর প্রোফাইল</h3>
+                <h3 style={{ margin: 0 }}>👤 {selectedCustomer.name} — সম্পূর্ণ বিবরণ</h3>
                 <span className="muted" style={{ fontSize: 13 }}>
-                  মোবাইল: {selectedCustomer.phone || 'নাই'} • আইডি: {selectedCustomer._id || 'অনিবন্ধিত'}
+                  মোবাইল: {selectedCustomer.phone || 'নাই'}
+                  {totalCustomerBaki !== 0 && (
+                    <>
+                      {' • '}
+                      <b className={totalCustomerBaki > 0 ? 'amber' : 'red'}>
+                        {totalCustomerBaki > 0
+                          ? `মোট পাওনা: ${taka(totalCustomerBaki)}`
+                          : `মোট দেনা: −${taka(-totalCustomerBaki)}`}
+                      </b>
+                    </>
+                  )}
                 </span>
               </div>
               <button 
@@ -619,24 +751,34 @@ export default function BakiPage() {
               </button>
             </div>
 
-            <div style={{ background: '#f8fafc', borderBottom: '1px solid var(--border)', display: 'flex', gap: 12, padding: '0 24px' }}>
+            <div style={{ background: '#f8fafc', borderBottom: '1px solid var(--border)', display: 'flex', gap: 8, padding: '0 16px', overflowX: 'auto' }}>
+              <button 
+                className={`tab-btn ${activeTab === 'all' ? 'active' : ''}`}
+                style={{ whiteSpace: 'nowrap' }}
+                onClick={() => setActiveTab('all')}
+              >
+                📋 সব বিবরণ ({timeline.length})
+              </button>
               <button 
                 className={`tab-btn ${activeTab === 'purchases' ? 'active' : ''}`}
+                style={{ whiteSpace: 'nowrap' }}
                 onClick={() => setActiveTab('purchases')}
               >
-                🛒 ক্রয় ইতিহাস
+                🛒 পণ্য ক্রয় ({salesHistory.length})
               </button>
               <button 
                 className={`tab-btn ${activeTab === 'baki' ? 'active' : ''}`}
+                style={{ whiteSpace: 'nowrap' }}
                 onClick={() => setActiveTab('baki')}
               >
-                🧾 বাকি লেনদেন ({customerBakiRecords.length})
+                🧾 বাকি খতিয়ান ({customerBakiRecords.length})
               </button>
               <button 
                 className={`tab-btn ${activeTab === 'edit' ? 'active' : ''}`}
+                style={{ whiteSpace: 'nowrap' }}
                 onClick={() => setActiveTab('edit')}
               >
-                ✏️ প্রোফাইল এডিট
+                ✏️ এডিট
               </button>
             </div>
 
@@ -645,6 +787,132 @@ export default function BakiPage() {
                 <div style={{ textAlign: 'center', padding: 24 }} className="muted">তথ্য লোড হচ্ছে...</div>
               ) : (
                 <>
+                  {/* TAB 0: UNIFIED CHRONOLOGICAL DETAILS (কবে, কী কী, কত টাকার নিলো) */}
+                  {activeTab === 'all' && (
+                    <div style={{ display: 'grid', gap: 10 }}>
+                      <div className="flex between align-center" style={{ flexWrap: 'wrap', gap: 8 }}>
+                        <h4 style={{ margin: 0 }}>কবে, কী কী এবং কত টাকার নিলো</h4>
+                        <span className="muted" style={{ fontSize: 12 }}>
+                          মোট {timeline.length} টি লেনদেন (নতুন থেকে পুরাতন)
+                        </span>
+                      </div>
+
+                      {timeline.length === 0 ? (
+                        <div className="empty">কোনো লেনদেনের বিবরণ পাওয়া যায়নি</div>
+                      ) : (
+                        timeline.map((row) => {
+                          const dObj = new Date(row.date || Date.now());
+                          const badgeMap = {
+                            sale: { text: '🛒 পণ্য বিক্রি', cls: 'blue', bg: '#eff6ff', border: '#bfdbfe' },
+                            recharge: { text: '📱 রিচার্জ', cls: 'green', bg: '#f0fdf4', border: '#bbf7d0' },
+                            bkash: { text: '💸 বিকাশ', cls: 'pink', bg: '#fdf2f8', border: '#fbcfe8' },
+                            manual: {
+                              text: row.isPayable ? '📤 ম্যানুয়াল দেনা' : '🧾 ম্যানুয়াল বাকি',
+                              cls: row.isPayable ? 'red' : 'amber',
+                              bg: row.isPayable ? '#fef2f2' : '#fffbeb',
+                              border: row.isPayable ? '#fecaca' : '#fde68a',
+                            },
+                          };
+                          const style = badgeMap[row.kind] || badgeMap.manual;
+
+                          return (
+                            <div
+                              key={row.key}
+                              style={{
+                                border: `1px solid ${style.border}`,
+                                background: style.bg,
+                                borderRadius: 10,
+                                padding: '12px 14px',
+                              }}
+                            >
+                              <div className="flex between" style={{ flexWrap: 'wrap', gap: 8, marginBottom: 6 }}>
+                                <div className="flex align-center" style={{ gap: 8, flexWrap: 'wrap' }}>
+                                  <span className={`badge ${style.cls}`} style={{ fontSize: 11 }}>
+                                    {style.text}
+                                  </span>
+                                  <b style={{ fontSize: 13.5, color: '#0f172a' }}>
+                                    {dObj.toLocaleDateString('bn-BD')}
+                                  </b>
+                                  <span className="muted" style={{ fontSize: 11.5 }}>
+                                    {dObj.toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit', hour12: true })}
+                                  </span>
+                                </div>
+                                <div style={{ fontSize: 15, fontWeight: 800, color: '#0f172a' }}>
+                                  {row.isPayable ? '−' : ''}{taka(row.total)}
+                                </div>
+                              </div>
+
+                              {/* Itemized details */}
+                              {row.kind === 'sale' && (
+                                <div style={{ fontSize: 13, lineHeight: 1.65 }}>
+                                  <ul style={{ margin: '4px 0 6px', paddingLeft: 18 }}>
+                                    {row.items.map((it, idx) => (
+                                      <li key={idx}>
+                                        <b>{it.name}</b> — {it.qty} × {taka(it.price)} = <b>{taka(it.total || (it.qty * it.price))}</b>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                  <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', fontSize: 12.5 }}>
+                                    <span>মোট বিল: <b>{taka(row.total)}</b></span>
+                                    <span style={{ color: '#15803d' }}>জমা: <b>{taka(row.paid)}</b></span>
+                                    <span style={{ color: row.due > 0 ? '#dc2626' : '#15803d' }}>
+                                      {row.due > 0 ? `বাকি: ${taka(row.due)}` : '✓ পরিশোধিত'}
+                                    </span>
+                                  </div>
+                                </div>
+                              )}
+
+                              {row.kind === 'recharge' && (
+                                <div style={{ fontSize: 13, lineHeight: 1.6 }}>
+                                  <div><b>{row.title}</b> — {row.desc}</div>
+                                  <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', fontSize: 12.5, marginTop: 3 }}>
+                                    <span>মোট: <b>{taka(row.total)}</b></span>
+                                    <span style={{ color: '#15803d' }}>জমা: <b>{taka(row.paid)}</b></span>
+                                    <span style={{ color: row.due > 0 ? '#dc2626' : '#15803d' }}>
+                                      {row.due > 0 ? `বাকি: ${taka(row.due)}` : '✓ পরিশোধিত'}
+                                    </span>
+                                  </div>
+                                </div>
+                              )}
+
+                              {row.kind === 'bkash' && (
+                                <div style={{ fontSize: 13, lineHeight: 1.6 }}>
+                                  <div><b>{row.title}:</b> {row.desc}</div>
+                                  <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', fontSize: 12.5, marginTop: 3 }}>
+                                    <span>মোট: <b>{taka(row.total)}</b></span>
+                                    <span>নগদ: <b>{taka(row.paid)}</b></span>
+                                    {row.due > 0 && (
+                                      <span style={{ color: row.isPayable ? '#c2410c' : '#dc2626' }}>
+                                        {row.isPayable ? `আমার দেনা: ${taka(row.due)}` : `বাকি পাওনা: ${taka(row.due)}`}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+
+                              {row.kind === 'manual' && (
+                                <div style={{ fontSize: 13, lineHeight: 1.6 }}>
+                                  <div>{row.desc}</div>
+                                </div>
+                              )}
+
+                              {(row.note || row.dueDate) && (
+                                <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', fontSize: 11.5, color: '#64748b', marginTop: 5 }}>
+                                  {row.note && <span>নোট: {row.note}</span>}
+                                  {row.dueDate && (
+                                    <span style={{ color: '#b91c1c', fontWeight: 600 }}>
+                                      📅 পরিশোধের তারিখ: {formatBnDate(row.dueDate)}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+
                   {/* TAB 1: PURCHASES */}
                   {activeTab === 'purchases' && (
                     <div>
@@ -702,67 +970,78 @@ export default function BakiPage() {
                     </div>
                   )}
 
-                  {/* TAB 2: BAKI/CREDIT */}
+                  {/* TAB 2: BAKI/CREDIT (clean individual rows instead of one giant cell) */}
                   {activeTab === 'baki' && (
                     <div className="grid cols-2" style={{ gap: 20 }}>
                       <div>
-                        <h4>🧾 বাকি খতিয়ান</h4>
-                        {(() => {
-                          const totalCustomerBaki = customerBakiRecords.reduce((sum, r) => sum + r.amount, 0);
-                          return (
-                            <div className="table-wrap mt8">
-                              <table style={{ fontSize: 13 }}>
-                                <thead>
-                                  <tr>
-                                    <th>তারিখ</th>
-                                    <th>টাকা (মোট)</th>
-                                    <th>বিবরণ/নোটস</th>
-                                    <th>অ্যাকশন</th>
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  {customerBakiRecords.length > 0 && (
-                                    <tr style={{ background: '#fefce8', fontWeight: 'bold' }}>
-                                      <td>
-                                        {new Date(customerBakiRecords[0].date || customerBakiRecords[0].createdAt).toLocaleDateString('bn-BD')}
-                                        <div className="muted" style={{ fontSize: 11, fontWeight: 'normal' }}>
-                                          ({customerBakiRecords.length} টি এন্ট্রি একসাথে)
+                        <div className="flex between align-center" style={{ flexWrap: 'wrap', gap: 6 }}>
+                          <h4 style={{ margin: 0 }}>🧾 বাকি খতিয়ান ({customerBakiRecords.length}টি)</h4>
+                          <b className={totalCustomerBaki > 0 ? 'amber' : 'red'}>
+                            মোট: {totalCustomerBaki >= 0 ? taka(totalCustomerBaki) : '−' + taka(-totalCustomerBaki)}
+                          </b>
+                        </div>
+                        <div className="table-wrap mt8">
+                          <table style={{ fontSize: 13 }}>
+                            <thead>
+                              <tr>
+                                <th>তারিখ ও সময়</th>
+                                <th>টাকা</th>
+                                <th>বিবরণ / নোট</th>
+                                <th>অ্যাকশন</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {customerBakiRecords.map((rec, idx) => {
+                                const dObj = new Date(rec.date || rec.createdAt || Date.now());
+                                const recAmt = Number(rec.amount) || 0;
+                                return (
+                                  <tr key={rec._id || idx}>
+                                    <td style={{ whiteSpace: 'nowrap' }}>
+                                      <div><b>{dObj.toLocaleDateString('bn-BD')}</b></div>
+                                      <div className="muted" style={{ fontSize: 11 }}>
+                                        {dObj.toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit', hour12: true })}
+                                      </div>
+                                    </td>
+                                    <td className={recAmt > 0 ? 'amber' : 'red'} style={{ whiteSpace: 'nowrap' }}>
+                                      <b>{recAmt > 0 ? taka(recAmt) : '−' + taka(-recAmt)}</b>
+                                    </td>
+                                    <td className="muted" style={{ wordBreak: 'break-word' }}>
+                                      <div>{rec.note || 'বাকি'}</div>
+                                      {rec.dueDate && (
+                                        <div style={{ fontSize: 11, color: '#b91c1c', fontWeight: 600 }}>
+                                          📅 {formatBnDate(rec.dueDate)}
                                         </div>
-                                      </td>
-                                      <td className={totalCustomerBaki > 0 ? 'amber' : 'red'} style={{ fontSize: 15 }}>
-                                        <b>{totalCustomerBaki > 0 ? taka(totalCustomerBaki) : '−' + taka(-totalCustomerBaki)}</b>
-                                      </td>
-                                      <td className="muted">
-                                        <ul style={{ margin: 0, paddingLeft: 14, fontSize: 12, lineHeight: 1.4 }}>
-                                          {customerBakiRecords.map((b, idx) => (
-                                            <li key={b._id || idx}>
-                                              {b.note || 'বাকি'} ({taka(b.amount)}) - {new Date(b.date || b.createdAt).toLocaleTimeString('bn-BD', { hour: '2-digit', minute: '2-digit' })}
-                                            </li>
-                                          ))}
-                                        </ul>
-                                      </td>
-                                      <td>
-                                        {totalCustomerBaki > 0 && (
-                                          <button 
-                                            className="btn sm green" 
-                                            onClick={() => openCollectModal(selectedCustomer.name, customerBakiRecords[0]._id, true)}
-                                          >
-                                            জমা নিন
-                                          </button>
-                                        )}
-                                      </td>
-                                    </tr>
-                                  )}
-                                  {customerBakiRecords.length === 0 && (
-                                    <tr>
-                                      <td colSpan={4} className="empty">কোনো বাকি পাওয়া যায়নি</td>
-                                    </tr>
-                                  )}
-                                </tbody>
-                              </table>
-                            </div>
-                          );
-                        })()}
+                                      )}
+                                    </td>
+                                    <td style={{ whiteSpace: 'nowrap' }}>
+                                      {recAmt > 0 && (
+                                        <button
+                                          className="btn sm green"
+                                          onClick={() => openCollectModal(selectedCustomer.name, rec._id, true, 'collect')}
+                                        >
+                                          জমা
+                                        </button>
+                                      )}
+                                      {recAmt < 0 && (
+                                        <button
+                                          className="btn sm blue"
+                                          onClick={() => openCollectModal(selectedCustomer.name, rec._id, true, 'pay')}
+                                        >
+                                          পরিশোধ
+                                        </button>
+                                      )}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                              {customerBakiRecords.length === 0 && (
+                                <tr>
+                                  <td colSpan={4} className="empty">কোনো বাকি পাওয়া যায়নি</td>
+                                </tr>
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
                       </div>
 
                       <div style={{ background: '#f8fafc', padding: 16, borderRadius: 10, border: '1px solid var(--border)' }}>
@@ -826,7 +1105,8 @@ export default function BakiPage() {
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Embedded CSS for Modern Backdrop & Tabs */}
       <style jsx global>{`
