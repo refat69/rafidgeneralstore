@@ -4,6 +4,14 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { taka } from '@/lib/money';
 import toast from 'react-hot-toast';
+import {
+  buildB2BMemoHtml,
+  downloadBlob,
+  getB2BMemoFileBase,
+  printHtmlAsPDF,
+  renderB2BMemoPng,
+  shareOrDownloadImage,
+} from '@/lib/receiptExport';
 
 export default function BkashB2BPage() {
   const [data, setData] = useState(null);
@@ -67,6 +75,7 @@ export default function BkashB2BPage() {
 
   // --- Memo View Mode ---
   const [memoPeriod, setMemoPeriod] = useState('today'); // 'today' | 'all' | '7days' | 'month'
+  const [memoBusy, setMemoBusy] = useState(null); // null | 'share' | 'download'
 
   useEffect(() => {
     loadData();
@@ -536,8 +545,30 @@ export default function BkashB2BPage() {
   const memoReceived = memoTxns.filter((t) => t.type === 'received').reduce((a, t) => a + (t.amount || 0), 0);
   const memoPrevDue = (memoPeriod === 'today' ? (activeP?.previousDue || 0) : (activeP?.openingDue || 0));
   const memoNetDue = memoPrevDue + memoSent + memoExpense - memoReceived;
+  const memoPeriodLabel =
+    memoPeriod === 'today'
+      ? 'আজকের দিন'
+      : memoPeriod === '7days'
+      ? 'গত ৭ দিন'
+      : memoPeriod === 'month'
+      ? 'চলতি মাস'
+      : 'সর্বকালীন';
 
-  // --- WhatsApp Text Generator ---
+  function getMemoPayload() {
+    return {
+      shopName: user?.shopName || 'আমার দোকান',
+      partner: activeP,
+      periodLabel: memoPeriodLabel,
+      memoPrevDue,
+      memoSent,
+      memoExpense,
+      memoReceived,
+      memoNetDue,
+      memoTxns,
+    };
+  }
+
+  // --- WhatsApp Text Generator (optional copy only) ---
   function generateWhatsAppText() {
     const shop = user?.shopName || 'আমার দোকান';
     const pName = activeP?.name || 'পার্টনার';
@@ -575,13 +606,58 @@ export default function BkashB2BPage() {
     return text;
   }
 
-  function handleShareWhatsApp() {
-    const txt = generateWhatsAppText();
-    const phone = activeP?.phone ? activeP.phone.replace(/[^0-9]/g, '') : '';
-    const url = phone
-      ? `https://wa.me/${phone}?text=${encodeURIComponent(txt)}`
-      : `https://wa.me/?text=${encodeURIComponent(txt)}`;
-    window.open(url, '_blank');
+  async function handleShareMemoImage() {
+    if (!activeP) {
+      toast.error('আগে একজন পার্টনার নির্বাচন করুন');
+      return;
+    }
+    if (memoBusy) return;
+    setMemoBusy('share');
+    try {
+      const img = await renderB2BMemoPng(getMemoPayload());
+      const result = await shareOrDownloadImage(img, `${user?.shopName || 'আমার দোকান'} - ${activeP.name} মেমো`);
+      if (result === 'shared') {
+        toast.success('🖼️ মেমোর ছবি শেয়ার করা হয়েছে!');
+      } else if (result === 'downloaded') {
+        toast.success('📥 মেমোর ছবি (PNG) ডাউনলোড হয়েছে! WhatsApp/imo-তে ছবিটি অ্যাটাচ করে পাঠান।', { duration: 4500 });
+      }
+    } catch {
+      toast.error('মেমোর ছবি তৈরি করা যায়নি');
+    } finally {
+      setMemoBusy(null);
+    }
+  }
+
+  async function handleDownloadMemoImage() {
+    if (!activeP) {
+      toast.error('আগে একজন পার্টনার নির্বাচন করুন');
+      return;
+    }
+    if (memoBusy) return;
+    setMemoBusy('download');
+    try {
+      const img = await renderB2BMemoPng(getMemoPayload());
+      downloadBlob(img.blob, img.fileName);
+      toast.success('📥 মেমোর ছবি (PNG) ডাউনলোড হয়েছে!');
+    } catch {
+      toast.error('মেমোর ছবি ডাউনলোড করা যায়নি');
+    } finally {
+      setMemoBusy(null);
+    }
+  }
+
+  function handlePrintMemoPDF() {
+    if (!activeP) {
+      toast.error('আগে একজন পার্টনার নির্বাচন করুন');
+      return;
+    }
+    const html = buildB2BMemoHtml(getMemoPayload());
+    const res = printHtmlAsPDF(html, getB2BMemoFileBase(activeP, memoPeriodLabel));
+    if (res.method === 'failed') {
+      toast.error('প্রিন্ট ডায়ালগ খোলা যায়নি। ব্রাউজারে popup অনুমতি দিন।');
+    } else {
+      toast.success('📄 প্রিন্ট ডায়ালগ খুলছে — Destination থেকে "Save as PDF" দিন');
+    }
   }
 
   function handleCopyMemoText() {
@@ -604,10 +680,11 @@ export default function BkashB2BPage() {
           <button
             className="btn green"
             style={{ background: '#25D366', color: '#fff', fontWeight: 'bold' }}
-            onClick={handleShareWhatsApp}
-            title="পার্টনারকে হোয়াটসঅ্যাপে আজকের হিসাব মেমো পাঠান"
+            onClick={handleShareMemoImage}
+            disabled={memoBusy !== null}
+            title="পার্টনারকে মেমোর ছবি (PNG) শেয়ার করুন"
           >
-            📲 WhatsApp-এ হিসাব পাঠান
+            {memoBusy === 'share' ? '⏳ ছবি তৈরি হচ্ছে...' : '🖼️ মেমো ছবি শেয়ার'}
           </button>
           <button className="btn blue" onClick={() => setActiveModal('memo')}>
             🧾 মেমো স্টেটমেন্ট
@@ -903,16 +980,31 @@ export default function BkashB2BPage() {
               💡 <b>হিসাব সমীকরণ:</b> আগের পাওনা ({taka(activeP.previousDue || 0)}) + আজকের বিকাশ ({taka(activeP.todaySent || 0)}) + আজকের খরচ ({taka(activeP.todayExpense || 0)}) − ব্যাংকে জমা ({taka(activeP.todayReceived || 0)}) = <b>অবশিষ্ট পাওনা {taka(activeP.currentDue || 0)}</b>
             </div>
 
-            <div className="flex" style={{ gap: 8 }}>
+            <div className="flex" style={{ gap: 8, flexWrap: 'wrap' }}>
               <button
                 className="btn sm"
                 style={{ background: '#25D366', color: '#fff', fontWeight: 'bold' }}
-                onClick={handleShareWhatsApp}
+                onClick={handleShareMemoImage}
+                disabled={memoBusy !== null}
               >
-                📲 WhatsApp-এ হিসাব পাঠান
+                {memoBusy === 'share' ? '⏳ ছবি তৈরি হচ্ছে...' : '🖼️ ছবি শেয়ার (WhatsApp/imo)'}
+              </button>
+              <button
+                className="btn sm"
+                style={{ background: '#0f172a', color: '#fff', fontWeight: 'bold' }}
+                onClick={handleDownloadMemoImage}
+                disabled={memoBusy !== null}
+              >
+                {memoBusy === 'download' ? '⏳...' : '📥 PNG'}
               </button>
               <button
                 className="btn sm blue"
+                onClick={handlePrintMemoPDF}
+              >
+                📄 PDF / প্রিন্ট
+              </button>
+              <button
+                className="btn sm gray"
                 onClick={handleCopyMemoText}
               >
                 📋 টেক্সট কপি
@@ -1912,7 +2004,7 @@ export default function BkashB2BPage() {
             }}
           >
             {/* Top Toolbar in Memo Modal */}
-            <div className="flex between align-center mb8 no-print" style={{ borderBottom: '1px solid var(--border)', paddingBottom: 10 }}>
+            <div className="flex between align-center mb8 no-print" style={{ borderBottom: '1px solid var(--border)', paddingBottom: 10, flexWrap: 'wrap', gap: 10 }}>
               <div className="flex" style={{ gap: 6, flexWrap: 'wrap' }}>
                 <span style={{ fontSize: 13, fontWeight: 'bold' }}>মেমো সময়কাল:</span>
                 <button
@@ -1945,19 +2037,28 @@ export default function BkashB2BPage() {
                 </button>
               </div>
 
-              <div className="flex" style={{ gap: 8 }}>
+              <div className="flex" style={{ gap: 8, flexWrap: 'wrap' }}>
                 <button
                   className="btn sm"
                   style={{ background: '#25D366', color: '#fff', fontWeight: 'bold' }}
-                  onClick={handleShareWhatsApp}
+                  onClick={handleShareMemoImage}
+                  disabled={memoBusy !== null}
                 >
-                  📲 WhatsApp
+                  {memoBusy === 'share' ? '⏳...' : '🖼️ ছবি শেয়ার'}
                 </button>
-                <button className="btn sm blue" onClick={handleCopyMemoText}>
+                <button
+                  className="btn sm"
+                  style={{ background: '#0f172a', color: '#fff', fontWeight: 'bold' }}
+                  onClick={handleDownloadMemoImage}
+                  disabled={memoBusy !== null}
+                >
+                  {memoBusy === 'download' ? '⏳...' : '📥 PNG'}
+                </button>
+                <button className="btn sm pink" onClick={handlePrintMemoPDF}>
+                  📄 PDF / প্রিন্ট
+                </button>
+                <button className="btn sm gray" onClick={handleCopyMemoText}>
                   📋 কপি
-                </button>
-                <button className="btn sm pink" onClick={() => window.print()}>
-                  🖨️ প্রিন্ট
                 </button>
                 <button className="btn sm text gray" onClick={() => setActiveModal(null)}>
                   ✕

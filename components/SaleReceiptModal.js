@@ -1,18 +1,29 @@
 'use client';
 
+import { useState } from 'react';
 import toast from 'react-hot-toast';
 import { taka } from '@/lib/money';
 import {
   buildSaleReceiptMessage,
   formatBnDate,
   getSmsUrl,
-  getWhatsAppUrl,
 } from '@/lib/messaging';
+import {
+  buildSaleReceiptHtml,
+  downloadBlob,
+  getSaleReceiptFileBase,
+  getSaleReceiptNo,
+  printHtmlAsPDF,
+  renderSaleReceiptPng,
+  shareOrDownloadImage,
+} from '@/lib/receiptExport';
 
 export default function SaleReceiptModal({ sale, shopName = 'রাফিদ জেনারেল স্টোর', onClose }) {
+  const [busyAction, setBusyAction] = useState(null); // null | 'share' | 'download'
+
   if (!sale) return null;
 
-  const receiptNo = sale._id ? String(sale._id).slice(-6).toUpperCase() : String(Date.now()).slice(-6);
+  const receiptNo = getSaleReceiptNo(sale);
   const saleDateObj = new Date(sale.date || Date.now());
   const due = Number(sale.dueAmount) || 0;
   const discount = Number(sale.discount) || 0;
@@ -20,31 +31,49 @@ export default function SaleReceiptModal({ sale, shopName = 'রাফিদ জ
   const messageText = buildSaleReceiptMessage(sale, shopName);
 
   function handlePrintPDF() {
-    const prevTitle = document.title;
-    const safeCustomer = (sale.customerName || 'customer').replace(/[^a-zA-Z0-9\u0980-\u09FF_-]+/g, '-');
-    document.title = `Rashid-${receiptNo}-${safeCustomer}`;
-    window.print();
-    setTimeout(() => {
-      document.title = prevTitle;
-    }, 500);
+    const html = buildSaleReceiptHtml(sale, shopName);
+    const res = printHtmlAsPDF(html, getSaleReceiptFileBase(sale));
+    if (res.method === 'failed') {
+      toast.error('প্রিন্ট ডায়ালগ খোলা যায়নি। ব্রাউজারে popup অনুমতি দিন।');
+    } else {
+      toast.success('📄 প্রিন্ট ডায়ালগ খুলছে — Destination থেকে "Save as PDF" দিন');
+    }
   }
 
-  function handleWhatsApp() {
-    window.open(getWhatsAppUrl(sale.customerPhone, messageText), '_blank', 'noopener,noreferrer');
+  async function handleShareImage() {
+    if (busyAction) return;
+    setBusyAction('share');
+    try {
+      const img = await renderSaleReceiptPng(sale, shopName);
+      const result = await shareOrDownloadImage(img, `${shopName} - রশিদ #${receiptNo}`);
+      if (result === 'shared') {
+        toast.success('🖼️ রশিদের ছবি শেয়ার করা হয়েছে!');
+      } else if (result === 'downloaded') {
+        toast.success('📥 ছবি (PNG) ডাউনলোড হয়েছে! WhatsApp/imo-তে ছবিটি অ্যাটাচ করে পাঠান।', { duration: 4500 });
+      }
+    } catch {
+      toast.error('রশিদের ছবি তৈরি করা যায়নি');
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleDownloadImage() {
+    if (busyAction) return;
+    setBusyAction('download');
+    try {
+      const img = await renderSaleReceiptPng(sale, shopName);
+      downloadBlob(img.blob, img.fileName);
+      toast.success('📥 রশিদের ছবি (PNG) ডাউনলোড হয়েছে!');
+    } catch {
+      toast.error('ছবি ডাউনলোড করা যায়নি');
+    } finally {
+      setBusyAction(null);
+    }
   }
 
   function handleSMS() {
     window.location.href = getSmsUrl(sale.customerPhone, messageText);
-  }
-
-  async function handleImo() {
-    try {
-      await navigator.clipboard.writeText(messageText);
-      toast.success('📋 মেসেজ কপি হয়েছে! এখন imo-তে পেস্ট করে পাঠান');
-    } catch {
-      toast.error('কপি করা যায়নি, ম্যানুয়ালি কপি করুন');
-    }
-    window.location.href = 'imo://';
   }
 
   async function handleCopy() {
@@ -218,17 +247,30 @@ export default function SaleReceiptModal({ sale, shopName = 'রাফিদ জ
             style={{ width: '100%', fontWeight: 'bold' }}
             onClick={handlePrintPDF}
           >
-            📄 PDF ডাউনলোড / প্রিন্ট করুন
+            📄 PDF ডাউনলোড / প্রিন্ট করুন (Windows Print)
           </button>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 8 }}>
+          <button
+            type="button"
+            className="btn"
+            style={{ width: '100%', background: '#25D366', color: '#fff', fontWeight: 'bold' }}
+            onClick={handleShareImage}
+            disabled={busyAction !== null}
+          >
+            {busyAction === 'share'
+              ? '⏳ ছবি তৈরি হচ্ছে...'
+              : '🖼️ ছবি (Image) শেয়ার করুন — WhatsApp / imo'}
+          </button>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
             <button
               type="button"
               className="btn sm"
-              style={{ background: '#25D366', color: '#fff', fontWeight: 'bold' }}
-              onClick={handleWhatsApp}
+              style={{ background: '#0f172a', color: '#fff', fontWeight: 'bold' }}
+              onClick={handleDownloadImage}
+              disabled={busyAction !== null}
             >
-              📲 WhatsApp
+              {busyAction === 'download' ? '⏳...' : '📥 ছবি (PNG)'}
             </button>
             <button
               type="button"
@@ -236,23 +278,16 @@ export default function SaleReceiptModal({ sale, shopName = 'রাফিদ জ
               style={{ background: '#0ea5e9', color: '#fff', fontWeight: 'bold' }}
               onClick={handleSMS}
             >
-              💬 SMS (নম্বরে)
-            </button>
-            <button
-              type="button"
-              className="btn sm"
-              style={{ background: '#7c3aed', color: '#fff', fontWeight: 'bold' }}
-              onClick={handleImo}
-            >
-              💜 imo (কপি+খুলুন)
+              💬 SMS
             </button>
             <button type="button" className="btn sm gray" onClick={handleCopy}>
-              📋 মেসেজ কপি
+              📋 টেক্সট কপি
             </button>
           </div>
 
-          <div style={{ fontSize: 11, color: '#64748b', textAlign: 'center' }}>
-            PDF সেভ করতে "প্রিন্ট করুন" এ চাপ দিয়ে Destination হিসেবে <b>Save as PDF</b> নির্বাচন করুন।
+          <div style={{ fontSize: 11, color: '#64748b', textAlign: 'center', lineHeight: 1.5 }}>
+            <b>PDF:</b> প্রিন্ট ডায়ালগে <b>Destination → Save as PDF</b> দিন।<br />
+            <b>ছবি শেয়ার:</b> মোবাইলে সরাসরি WhatsApp/imo-তে <b>ছবি</b> যাবে; কম্পিউটারে PNG ডাউনলোড হবে, তারপর অ্যাটাচ করে পাঠান।
           </div>
         </div>
       </div>
